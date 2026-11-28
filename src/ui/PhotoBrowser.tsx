@@ -384,7 +384,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const [altDrag, setAltDrag] = useState(false);
   const copyDrag = copyByDefault !== altDrag;
   const [dragPoint, setDragPoint] = useState({ x: 0, y: 0 });
-  const edgeScroll = useEdgeScroll(dragged !== null);
+  const edgeScroll = useEdgeScroll();
   // The Photos being moved; empty when no move is running.
   const [movingPhotos, setMovingPhotos] = useState<readonly string[]>([]);
   const moving = movingPhotos.length > 0;
@@ -773,7 +773,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
     return {
       className: ["drop-target", dropOver === target && "drop-target-over", copyDrag && "drop-target-copy"].filter(Boolean).join(" "),
       onDragOver: (event) => {
-        if (!hasPhotoDrag(event.dataTransfer, true)) return;
+        if (!hasPhotoDrag(event.dataTransfer)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = copyByDefault !== event.altKey ? "copy" : "move";
         setAltDrag(event.altKey);
@@ -785,8 +785,8 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
         }
       },
       onDrop: (event) => {
-        if (!hasPhotoDrag(event.dataTransfer, true)) return;
-        const photo = readPhotoDrag(event.dataTransfer, true);
+        if (!hasPhotoDrag(event.dataTransfer)) return;
+        const photo = readPhotoDrag(event.dataTransfer);
         dragDiagnostics.record("folder:drop", {
           readablePhoto: photo !== null,
           inBatch: photo !== null && dragged.includes(photo.path),

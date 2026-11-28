@@ -849,6 +849,7 @@ it("lets a Photo tile be dragged with the Photo as its payload", async () => {
   const secondDataTransfer = { ...dataTransfer, setData: (type: string, value: string) => data.set(type, value) };
   fireEvent.dragStart(tile, { dataTransfer: secondDataTransfer });
   expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "photo_preview")).toHaveLength(1);
+  fireEvent.dragEnd(tile, { dataTransfer: secondDataTransfer });
   expect(readPhotoDrag({ types: [], getData: () => "" } as unknown as DataTransfer)).toBeNull();
   const incompleteTransfer = { getData: () => "" } as unknown as DataTransfer;
   expect(hasPhotoDrag(incompleteTransfer)).toBe(false);
@@ -1451,13 +1452,15 @@ describe("Sort mode", () => {
         : work.getByRole("button", { name: `Unselect ${photo(1).path}` });
       const target = screen.getByRole("button", { name: "Open folder kids" });
       const transfer = photoTransfer();
-      let hideTypes = false;
+      // Captured in WebView2: after dragstart, targets see no types and read no data, even at drop.
+      let hidden = false;
       const webviewTransfer = {
         ...transfer,
-        get types() { return hideTypes ? [] : transfer.types; },
+        get types() { return hidden ? [] : transfer.types; },
+        getData: (type: string) => hidden ? "" : transfer.getData(type),
       };
       fireEvent.dragStart(source, { dataTransfer: webviewTransfer });
-      hideTypes = true;
+      hidden = true;
       expect(fireEvent.dragOver(target, { dataTransfer: webviewTransfer })).toBe(false);
       expect(target.classList.contains("drop-target-over")).toBe(true);
       expect(webviewTransfer.dropEffect).toBe("copy");
@@ -1465,32 +1468,27 @@ describe("Sort mode", () => {
       await waitFor(() => expect(onCopyPhotos).toHaveBeenCalledWith([photo(0).path, photo(1).path], "kids"));
     });
 
-    it("never sends Photos for empty, invalid or unrelated drag payloads", async () => {
+    it("never sends Photos for drags that are not, or no longer, a Photo drag from the app", async () => {
       const onCopyPhotos = vi.fn(async () => []);
       const { tile } = await browseSort({ onCopyPhotos, copyByDefault: true });
       const source = tile(photo(0).path);
       const target = kids();
-      const unrelated = { types: [], getData: () => "", dropEffect: "none" };
-      expect(fireEvent.dragOver(target, { dataTransfer: unrelated })).toBe(true);
-      fireEvent.drop(target, { dataTransfer: unrelated });
-      fireEvent.dragStart(source, { dataTransfer: photoTransfer() });
-      expect(fireEvent.dragOver(target, { dataTransfer: unrelated })).toBe(false);
-      fireEvent.drop(target, { dataTransfer: unrelated });
-      expect(onCopyPhotos).not.toHaveBeenCalled();
-      expect(screen.getByRole("alert").textContent).toContain("drag data was unavailable or did not match");
-      const wrongPhoto = {
-        types: [],
-        getData: () => JSON.stringify({ path: "unrelated.jpg", width: 1, height: 1, orientation: 1 }),
-        dropEffect: "none",
-      };
-      fireEvent.dragStart(source, { dataTransfer: photoTransfer() });
-      fireEvent.drop(target, { dataTransfer: wrongPhoto });
-      expect(onCopyPhotos).not.toHaveBeenCalled();
-      expect(screen.getByRole("alert").textContent).toContain("drag data was unavailable or did not match");
+      const empty = { types: [], getData: () => "", dropEffect: "none" };
+      expect(fireEvent.dragOver(target, { dataTransfer: empty })).toBe(true);
+      fireEvent.drop(target, { dataTransfer: empty });
+      const files = { types: ["Files"], getData: () => "", dropEffect: "none" };
       const layout = { types: ["application/x-phalbummakr-layout"], getData: () => "layout-1", dropEffect: "none" };
+      for (const unrelated of [files, layout]) {
+        fireEvent.dragStart(source, { dataTransfer: photoTransfer() });
+        expect(fireEvent.dragOver(target, { dataTransfer: unrelated })).toBe(true);
+        fireEvent.drop(target, { dataTransfer: unrelated });
+        fireEvent.dragEnd(source, { dataTransfer: unrelated });
+      }
+      // A finished drag is not reused by a later drag whose data WebView hides.
       fireEvent.dragStart(source, { dataTransfer: photoTransfer() });
-      expect(fireEvent.dragOver(target, { dataTransfer: layout })).toBe(true);
-      fireEvent.drop(target, { dataTransfer: layout });
+      fireEvent.dragEnd(source, { dataTransfer: empty });
+      expect(fireEvent.dragOver(target, { dataTransfer: empty })).toBe(true);
+      fireEvent.drop(target, { dataTransfer: empty });
       expect(onCopyPhotos).not.toHaveBeenCalled();
     });
 

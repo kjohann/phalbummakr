@@ -20,7 +20,7 @@ function edgeStep({ top, bottom, height }: DOMRect, y: number) {
  * dragged near its top or bottom edge. One scroll runs at a time, so a single hook can serve
  * several scrolling areas.
  */
-export function useEdgeScroll(knownLocalPhotoDrag: boolean) {
+export function useEdgeScroll() {
   const scroll = useRef<{ element: HTMLElement; step: number; seen: number } | null>(null);
   const frame = useRef<number | null>(null);
 
@@ -41,7 +41,7 @@ export function useEdgeScroll(knownLocalPhotoDrag: boolean) {
   }, [stop]);
 
   const onDragOver = useCallback((event: DragEvent<HTMLElement>) => {
-    if (!hasPhotoDrag(event.dataTransfer, knownLocalPhotoDrag)) return;
+    if (!hasPhotoDrag(event.dataTransfer)) return;
     const element = event.currentTarget;
     const step = edgeStep(element.getBoundingClientRect(), event.clientY);
     if (step === 0) {
@@ -63,7 +63,7 @@ export function useEdgeScroll(knownLocalPhotoDrag: boolean) {
       frame.current = requestAnimationFrame(tick);
     };
     frame.current = requestAnimationFrame(tick);
-  }, [knownLocalPhotoDrag, stop]);
+  }, [stop]);
 
   const onDragLeave = useCallback((event: DragEvent<HTMLElement>) => {
     if (leftElement(event) && scroll.current?.element === event.currentTarget) stop();

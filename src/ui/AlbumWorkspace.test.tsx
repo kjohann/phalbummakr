@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addPhotoSlot, addTextSlot, applyLayout, createAlbum, createGridLayout, deserializeAlbum, pageDimensions, photoUsage, placePhoto, readLayoutLibrary, relinkPlacements, rotateSlot, serializeAlbum, serializeLayoutLibrary, setSlotPlaceholder, setSlotText, type Album, type AlbumPorts, type Layout, type LayoutPorts } from "../core";
 import Workspace, { type AlbumCommand, type AlbumCommandName, type PhotoMoveLink } from "./AlbumWorkspace";
 import PhotoBrowser from "./PhotoBrowser";
+import { writePhotoDrag } from "./photoDrag";
 import { PhotoSlotTools } from "./SlotTools";
 import type { PageExportPorts } from "./pageExport";
 import { tauriPhotoPorts } from "./tauriPhotoPorts";
@@ -2635,6 +2636,62 @@ it("swaps without adding post-swap controls and uses an icon-only Photo drag han
     expect(saved.pages[0].slots[1].placement!.photoPath).toBe("a.jpg");
     expect([...photoUsage(saved)]).toEqual([["b.jpg", 1], ["a.jpg", 1]]);
   });
+});
+
+/** WebView2 can hide an in-app drag's types and data from every target once the drag has started. */
+function hidingTransfer() {
+  const transfer = placementTransfer();
+  let hidden = false;
+  return {
+    ...transfer,
+    get types() { return hidden ? [] : transfer.types; },
+    getData: (type: string) => hidden ? "" : transfer.getData(type),
+    hide: () => { hidden = true; },
+  };
+}
+
+it("places, swaps and applies Layouts while WebView hides the drag data, but never reuses a finished drag", async () => {
+  const { ports, files } = disk();
+  const photo = { path: "c.jpg", width: 4000, height: 3000, orientation: 1 };
+  render(<WithLayouts root="D:\\Photos" ports={ports} photoPorts={previews()} layoutPorts={layoutDisk([onePhotoLayout]).ports}
+    document={{ path: "Existing", album: albumWithContent() }} />);
+  const [layout] = await waitFor(() => layoutCards().getAllByRole("button"));
+  const photoSource = document.createElement("div");
+  photoSource.draggable = true;
+  photoSource.addEventListener("dragstart", (event) => writePhotoDrag(event.dataTransfer!, photo));
+  document.body.append(photoSource);
+  const slot = (number: number) => screen.getByRole("button", { name: `Page 1 Photo Slot ${number}` });
+  const drag = (source: Element, target: Element) => {
+    const dataTransfer = hidingTransfer();
+    fireEvent.dragStart(source, { dataTransfer });
+    dataTransfer.hide();
+    const accepted = !fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    fireEvent.dragEnd(window, { dataTransfer });
+    return accepted;
+  };
+
+  expect(drag(screen.getByLabelText("Drag Photo from Page 1 Photo Slot 1"), slot(2))).toBe(true);
+  await waitFor(() => expect(deserializeAlbum(files.get("Existing")!).pages[0].slots.map((item) => item.placement?.photoPath))
+    .toEqual(["b.jpg", "a.jpg", undefined]));
+  expect(drag(photoSource, slot(1))).toBe(true);
+  await waitFor(() => expect(deserializeAlbum(files.get("Existing")!).pages[0].slots[0].placement?.photoPath).toBe("c.jpg"));
+
+  // A drag that ended, or that carries only unrelated data, is rejected.
+  const stale = { types: [] as string[], getData: () => "", dropEffect: "none" };
+  expect(fireEvent.dragOver(slot(2), { dataTransfer: stale })).toBe(true);
+  fireEvent.drop(slot(2), { dataTransfer: stale });
+  fireEvent.dragStart(photoSource, { dataTransfer: hidingTransfer() });
+  const external = { types: ["Files"], getData: () => "", dropEffect: "none" };
+  expect(fireEvent.dragOver(slot(2), { dataTransfer: external })).toBe(true);
+  fireEvent.drop(slot(2), { dataTransfer: external });
+  fireEvent.dragEnd(window, { dataTransfer: external });
+  expect(deserializeAlbum(files.get("Existing")!).pages[0].slots[1].placement?.photoPath).toBe("a.jpg");
+
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Spreads" })).getByRole("button", { name: "Select Page 2" }));
+  expect(drag(layout, canvasPage(2))).toBe(true);
+  await waitFor(() => expect(deserializeAlbum(files.get("Existing")!).pages[1].slots).toMatchObject([{ x: 0.1, width: 0.8, placement: null }]));
+  photoSource.remove();
 });
 
 it("moves a Placement to an empty Slot, retaining its Crop and ignoring a drop onto itself", async () => {

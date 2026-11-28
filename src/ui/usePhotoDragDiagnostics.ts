@@ -67,7 +67,7 @@ export function usePhotoDragDiagnostics(state: DragState) {
         : region?.classList.contains("folder-area") ? "folder-area"
         : region?.classList.contains("photo-grid") ? "grid"
         : region?.classList.contains("sort-view") ? "comparison" : "other";
-      const transfer = event instanceof DragEvent ? event.dataTransfer : null;
+      const transfer = "dataTransfer" in event ? (event as DragEvent).dataTransfer : null;
       const detail: Detail = {
         area,
         targetTag: element?.tagName ?? null,

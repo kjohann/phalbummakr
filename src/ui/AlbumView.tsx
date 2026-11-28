@@ -8,7 +8,7 @@ import {
   setPlacementFit, setSlotText, setTextStyle, slotResizeEdges, swapPlacements, uprightPhotoSize, usageForPhoto, zoomCrop, POINTS_PER_MM, TEXT_LINE_HEIGHT,
   type Album, type AppliedLayout, type HistoryDirection, type Crop, type Layout, type Page, type PageFormat, type PhotoIdentity, type PhotoPreviewPorts, type PhotoSize, type PlaceablePhoto, type Rectangle, type ResizeHandle, type Slot, type SlotAddress, type TextStyle,
 } from "../core";
-import { hasLayoutDrag, hasPhotoDrag, leftElement, readLayoutDrag, readPhotoDrag, writeLayoutDrag } from "./photoDrag";
+import { hasLayoutDrag, hasPhotoDrag, hasPlacementDrag, leftElement, readLayoutDrag, readPhotoDrag, writeLayoutDrag, writePlacementDrag } from "./photoDrag";
 import { historyShortcut } from "./historyShortcut";
 import LayoutLibraryPane, { plural } from "./LayoutLibraryPane";
 import GridLayoutDialog from "./GridLayoutDialog";
@@ -23,12 +23,7 @@ import type { AlbumHistory, AlbumLayouts, CommandBarLink } from "./AlbumWorkspac
 import { smartPlacement } from "./smartPlacement";
 import { useSlotNudging } from "./useSlotNudging";
 
-const PLACEMENT_DRAG_TYPE = "application/x-phalbummakr-placement";
 const queuedPreview = createRequestQueue(4);
-
-function hasPlacementDrag(dataTransfer: DataTransfer): boolean {
-  return Array.from(dataTransfer.types ?? []).includes(PLACEMENT_DRAG_TYPE);
-}
 
 interface Props {
   album: Album;
@@ -1115,8 +1110,7 @@ export default function AlbumView({ album: savedAlbum, onChange, history, disabl
                     event.stopPropagation();
                     commitCropPreview();
                     draggedPlacement.current = { pageId: page.id, slotId: slot.id };
-                    event.dataTransfer.effectAllowed = "move";
-                    event.dataTransfer.setData(PLACEMENT_DRAG_TYPE, "placement");
+                    writePlacementDrag(event.dataTransfer);
                     setPhotoDragActive(true);
                     setDropTargetId(null);
                   }}>

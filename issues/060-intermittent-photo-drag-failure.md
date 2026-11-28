@@ -27,6 +27,11 @@ The last action before the failure was a drag into an existing Folder.
   drop/cancel cleanup retain their existing behaviour.
 - [ ] Focused regression checks and native verification cover the reproduced
   failure; typecheck and relevant lint checks pass.
+- [ ] While WebView hides drag data, Photos can still be dropped onto Folders,
+  placed on Album Pages and Slots, and swapped between Slots; Layouts can
+  still be dropped onto Pages.
+- [x] Unrelated drags, such as files from outside the app, are still rejected,
+  and a drag that ended cannot be reused by a later one.
 
 ## Diagnostic handoff (agreed scope)
 
@@ -112,6 +117,56 @@ after a restart, as it did before the fix. That is a smoke test only, not a
 verification of the intermittent missing-types state. The user plans to
 resume this issue if the failure returns.
 
+### Second captured report (candidate fix insufficient)
+
+The failure recurred in the candidate release. The user noticed that the
+faded Photo preview vanished on one drag that still worked, and every later
+drag failed. That included Comparison drags, Album placement and swapping
+Photos between Slots. The report retained three grid drags of one Photo:
+
+1. Folder `dragover`/`drop` carried the Photo type; `folder:drop` read the
+   Photo and the copy completed.
+2. The next two drags showed the Photo type on the source `drag` event, but
+   empty types on every target event **including `drop`**.
+   Thanks to the fallback, the Folder accepted `dragover` and received `drop`,
+   but `getData` returned nothing (`readablePhoto: false`), so the app showed
+   its explicit drag-data error. The type reappeared at `dragend`.
+
+So once WebView2 enters this state, it withholds the drag data store from all
+drop targets, not only during `dragover`. Any handler that reads
+`DataTransfer` fails, which also explains the Album failures. The trigger
+inside WebView2 is still unknown; the missing preview coincides with the
+start of this state. No matching WebView2Feedback issue was found.
+
+### Fix: in-memory local drag session
+
+In-app drags no longer depend on WebView's drag data. Each writer (Photo,
+Slot Photo swap, Layout) also records the dragged item in an in-memory local
+drag session. Every `dragstart` first clears it, and `dragend` clears it again.
+Targets use the session when `DataTransfer` exposes either its own type
+or no types at all. A drag exposing only unrelated types (such as files) is
+rejected. Without a session, the existing `DataTransfer` parsing still applies.
+Folder drops still verify that the Photo is in the active batch.
+
+This supersedes the dragover-only fallback (`knownLocalDrag` and
+`useEdgeScroll(knownLocalPhotoDrag)`). Both are removed.
+
+Verification so far:
+
+- Red first: the Photo browser replay (grid and Comparison) now hides the
+  types *and* data from `dragstart` through `drop`, and failed because no copy
+  was sent. A new Album test replays the same state for a Slot swap, Photo
+  placement on a Slot and a Layout dropped on a Page; it failed on the swap.
+  Both pass after the fix. The tests also check that empty data without a drag,
+  files and Layout drags over Folders, and drags that ended are rejected.
+- `npx vitest run`: all 577 tests pass. A pre-existing unhandled
+  `DragEvent is not defined` error came from the diagnostics hook in jsdom.
+  It made the run exit non-zero and is fixed. Typecheck, targeted ESLint and
+  `git diff --check` pass.
+- The user closed the failed app, and `npm run tauri build` rebuilt
+  `src-tauri\target\release\phalbummakr.exe` with the fix. Native verification
+  awaits WebView entering the failed state again.
+
 ## How to capture the next occurrence
 
 1. Use the rebuilt executable at
@@ -161,12 +216,19 @@ resume this issue if the failure returns.
 
 ## Open acceptance criteria
 
+- **Drops work while WebView hides drag data:** automated replays of the
+  captured state pass for Folders, Slots, Slot swaps and Layouts. The native
+  failed state cannot be triggered on demand. Verify it in the rebuilt release
+  when WebView next enters this state, e.g. when the faded preview vanishes.
 - **Grid and Comparison drags keep working after repeated Sorting:** no fix
   has been verified in native use. Exercise the candidate over repeated Sorting,
   including a recurrence of the missing-types scenario.
 - **Photo drag preview remains visible:** the user identified the missing faded
-  preview as the visual difference, not badge displacement. The candidate does
-  not change drag-image rendering; investigate and verify it during a recurrence.
+  preview as the visual difference, not badge displacement. The second report
+  shows that it marks WebView entering the failed state, one drag before drops
+  start failing. Its rendering is controlled by WebView, not by the app's drag
+  data, so the local drag session does not restore it. Decide with the user
+  whether a missing preview is acceptable when drops keep working.
 - **Preserve Folder scrolling, feedback, batches and cleanup:** existing
   regressions pass for the diagnostic changes; native verification of the
   eventual fix remains required.
@@ -183,6 +245,11 @@ Other earlier low-priority work is outside this diagnostic scope.
 No inbox notes were resolved or removed.
 
 ## Code review
+
+The local drag session change was reviewed independently. No problems were
+found: the order of `dragstart`, `drop` and `dragend` handling is correct. Any
+new drag clears an old session, including page-strip reordering. Drags with
+unrelated types are rejected, and no reader depends only on DataTransfer data.
 
 Direct review of the bounded diff checked privacy, event sampling, listener
 cleanup, clipboard error reporting and unchanged drop eligibility. An initial
