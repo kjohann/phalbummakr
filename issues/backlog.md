@@ -28,6 +28,27 @@ Decided in the design session but deliberately left out of the MVP. Promote an i
 - **Reflow**: change the Page Format, keep Slot fractions, re-centre Crops and flag changed Pages for review.
 - **Duplicate Album**.
 
+## Security considerations
+
+These are deferred because this is a single-user hobby project with no deployed
+service, release pipeline, CI secrets, or outside-contributor build process.
+Reconsider them if outside PRs start running workflows, workflows gain secrets
+or write permissions, or the app is distributed. These are defense-in-depth
+ideas, not evidence of a known exploitable vulnerability.
+
+- **GitHub repository and Actions hardening**: add Windows CI for frontend and
+  Rust checks; use read-only workflow permissions and non-persistent checkout
+  credentials; pin Actions to reviewed commit SHAs; restrict allowed Actions;
+  and protect `main` with required PRs/checks and force-push/deletion
+  restrictions. Consider restricting who can create PRs, outside-contributor
+  workflow approval, and safeguards against privileged workflows processing
+  untrusted PRs.
+- **Broader dependency monitoring and automation**: enable Dependabot security
+  updates and version-update PRs with a publication cooldown; verify dependency
+  graph coverage; scan both dependency graphs (including development
+  dependencies) on PRs/pushes and on a schedule; and define advisory triage,
+  narrowly scoped exceptions, notification checks, and failure handling.
+
 ## Out of scope for now
 
 - Covers and spines
