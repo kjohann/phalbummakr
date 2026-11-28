@@ -19,8 +19,6 @@ import ContextMenu, { type MenuItem } from "./ContextMenu";
 import SendToFolderDialog from "./SendToFolderDialog";
 import FolderNameDialog from "./FolderNameDialog";
 import ModalDialog from "./ModalDialog";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { usePhotoDragDiagnostics } from "./usePhotoDragDiagnostics";
 
 /** Sort mode's command bar commands that act on the Comparison. */
 export type SortCommandName = "clear-comparison";
@@ -74,7 +72,6 @@ type FolderNaming = { kind: "create"; parent: string } | { kind: "rename"; folde
 /** Props that make a folder tile or breadcrumb a drop target while a Photo is dragged from the grid. */
 type FolderDrop = (folder: string) => {
   className?: string;
-  "data-photo-drop-blocked"?: string;
   onDragOver?: (event: DragEvent) => void;
   onDragLeave?: (event: DragEvent) => void;
   onDrop?: (event: DragEvent) => void;
@@ -391,21 +388,6 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const [moveMessage, setMoveMessage] = useState<{ text: string; failed: boolean } | null>(null);
   const [result, setResult] = useState<(PhotoScan & { generation: number }) | null>(null);
   const sortActive = sort?.active ?? false;
-  const dragDiagnostics = usePhotoDragDiagnostics({
-    draggedCount: dragged?.length ?? 0, movingCount: movingPhotos.length,
-    shownCount: comparison.shown.length, selectedCount: comparison.selected.length,
-    copyByDefault, altDrag, overFolder: dropOver !== null,
-    canCopy: Boolean(onCopyPhotos), canMove: Boolean(onSendPhotos), sortActive, workAreaZoom: sort?.zoom ?? 1,
-  });
-  const [diagnosticMessage, setDiagnosticMessage] = useState<{ text: string; failed: boolean } | null>(null);
-  async function copyDragDiagnostics() {
-    try {
-      await writeText(dragDiagnostics.report());
-      setDiagnosticMessage({ text: "Drag diagnostics copied. Save the report before restarting.", failed: false });
-    } catch (cause: unknown) {
-      setDiagnosticMessage({ text: `Could not copy drag diagnostics: ${String(cause)}`, failed: true });
-    }
-  }
   const { progress, error: progressError, update: updateProgress } = useSortProgress(root, sortActive);
   // Each mode keeps its own place, in memory only; a new Library starts both at its root.
   const [places, setPlaces] = useState<FolderPlaces>(START_PLACES);
@@ -601,23 +583,14 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const startDrag = (pane: PhotoPane): PhotoDragStart => (path, event) => {
     const paths = sortActive ? photosActedOn(comparison, path, pane) : [path];
     const picture = event.currentTarget instanceof Element ? event.currentTarget.querySelector("img") : null;
-    dragDiagnostics.record("photo:start", {
-      pane, batchCount: paths.length, x: event.clientX, y: event.clientY,
-      pictureLoaded: Boolean(picture?.complete && picture.naturalWidth > 0),
-      effectAllowed: event.dataTransfer.effectAllowed,
-    });
     writePhotoDragImage(event.dataTransfer, picture);
     dragChange(paths);
     setAltDrag(event.altKey);
     setDragPoint({ x: event.clientX, y: event.clientY });
   };
-  const endDrag = () => {
-    dragDiagnostics.record("photo:end");
-    dragChange(null);
-  };
+  const endDrag = () => dragChange(null);
 
   async function send(paths: string[], target: string, copy = false) {
-    dragDiagnostics.record("send:start", { count: paths.length, copy });
     const gridBefore = gridRef.current;
     // The last message stays until this move replaces it, so the grid below it doesn't jump.
     setMovingPhotos(paths);
@@ -625,7 +598,6 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
       const operation = copy ? onCopyPhotos : onSendPhotos;
       if (!operation) throw new Error(`${copy ? "Copying" : "Moving"} Photos is unavailable.`);
       const moves = await operation(paths, target);
-      dragDiagnostics.record("send:result", { count: moves.length, copy });
       if (moves.length > 0) {
         updateProgress((current) => copy ? progressAfterCopy(current, moves) : progressAfterMove(current, moves));
         // Only the new paths need records; originals remain in the scan for copies.
@@ -644,11 +616,9 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
         if (!copy) setComparison((current) => afterMove(current, moves.map(({ from }) => from), gridBefore));
       }
     } catch (cause) {
-      dragDiagnostics.record("send:error", { copy });
       const what = paths.length === 1 ? `"${fileName(paths[0])}"` : `${paths.length} Photos`;
       setMoveMessage({ text: `Could not ${copy ? "copy" : "move"} ${what}: ${cause instanceof Error ? cause.message : String(cause)}`, failed: true });
     } finally {
-      dragDiagnostics.record("send:finished", { copy });
       setMovingPhotos([]);
     }
   }
@@ -766,10 +736,8 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
 
   // A Folder already holding every dragged Photo is no target, such as the current Folder for a drag from the grid.
   const drop: FolderDrop = (target) => {
-    const blocked = !(copyDrag ? onCopyPhotos : onSendPhotos) ? "operation-unavailable"
-      : !dragged ? "no-drag" : moving ? "busy"
-      : isAllIn(dragged)(target) ? "same-folder" : isProtectedFolder(target) ? "protected" : null;
-    if (blocked || !dragged) return { "data-photo-drop-blocked": blocked ?? "no-drag" };
+    if (!(copyDrag ? onCopyPhotos : onSendPhotos) || !dragged || moving || isAllIn(dragged)(target)
+      || isProtectedFolder(target)) return {};
     return {
       className: ["drop-target", dropOver === target && "drop-target-over", copyDrag && "drop-target-copy"].filter(Boolean).join(" "),
       onDragOver: (event) => {
@@ -787,10 +755,6 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
       onDrop: (event) => {
         if (!hasPhotoDrag(event.dataTransfer)) return;
         const photo = readPhotoDrag(event.dataTransfer);
-        dragDiagnostics.record("folder:drop", {
-          readablePhoto: photo !== null,
-          inBatch: photo !== null && dragged.includes(photo.path),
-        });
         event.preventDefault();
         // The tile being dragged may be gone after the move, so dragend can't be relied on.
         dragChange(null);
@@ -807,10 +771,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   // its dragend. Browsers send no mouse moves during a drag, so the next one means the drag is over.
   useEffect(() => {
     if (!dragged) return;
-    const forget = (event: Event) => {
-      dragDiagnostics.record(`photo:clear:${event.type}`);
-      dragChange(null);
-    };
+    const forget = () => dragChange(null);
     const modifier = (event: KeyboardEvent | globalThis.DragEvent) => {
       setAltDrag(event.altKey);
       if ("clientX" in event) setDragPoint({ x: event.clientX, y: event.clientY });
@@ -831,7 +792,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
       window.removeEventListener("dragend", forget);
       window.removeEventListener("blur", forget);
     };
-  }, [dragged, dragDiagnostics]);
+  }, [dragged]);
 
   return (
     <aside className="photo-browser" aria-label="Library Photos">
@@ -858,10 +819,6 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
             onClick={() => setResetFolder({ root, folder })}>Mark all unreviewed</button>}
           <button type="button" className="button-quiet" disabled={loading} onClick={() => setScan(scan + 1)}>
             Rescan
-          </button>
-          <button type="button" className="button-quiet" onClick={() => void copyDragDiagnostics()}
-            title="Temporary local-only diagnostics for issue 060. Copy after dragging stops working, before restarting.">
-            Copy drag diagnostics
           </button>
           {onCompactChange && <Switch label="Compact" checked={compact} onChange={onCompactChange} />}
         </div>
@@ -894,8 +851,6 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
         ? <p className="error-banner" role="alert">{moveMessage.text}</p>
         : <p className="photo-empty" role="status">{moveMessage.text}</p>)}
       {error && <p className="error-banner" role="alert">{error}</p>}
-      {diagnosticMessage && <p className={diagnosticMessage.failed ? "error-banner" : "photo-empty"}
-        role={diagnosticMessage.failed ? "alert" : "status"}>{diagnosticMessage.text}</p>}
       {pendingIdentities > 0 && <p className="photo-empty" role="status">
         Checking Photo Usage... {pendingIdentities} Photos remaining.{unusedOnly && " Unresolved Photos are excluded from Unused."}
       </p>}

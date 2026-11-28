@@ -11,6 +11,7 @@ Decided in the design session but deliberately left out of the MVP. Promote an i
 - **Redesign the "already in the Album" warning**: the warning that pops up when a Photo already used in the Album is placed again is annoying, and it makes the whole Spread jitter. Find a less intrusive design.
 - **Locate where a Photo is used**: the usage badge shows that a Photo is used but not where. Explore highlighting the Slots that use it and/or a tooltip listing the Pages it's used on.
 - **HEIC support**, only if the app is published.
+- **Warn when WebView2 drag rendering degrades** (follows [060](060-intermittent-photo-drag-failure.md)): after long Sorting sessions, WebView2 can stop drawing the faded Photo drag preview and hide drag data. Drops keep working, but the missing preview is noticeable. Detect this state if possible, then warn the user and explain how to restore normal behaviour, e.g. by restarting the app.
 
 ## Editing
 

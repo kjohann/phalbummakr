@@ -1,6 +1,6 @@
 # 060 - Photo dragging stops working during Sorting
 
-Status: doing · Type: bug · Depends on: 034, 039, 043
+Status: done · Type: bug · Depends on: 034, 039, 043
 
 ## What
 
@@ -19,15 +19,18 @@ The last action before the failure was a drag into an existing Folder.
 ## Acceptance criteria
 
 - [x] Reproduce and capture the blocked Folder drag before changing its behaviour.
-- [ ] Grid and Comparison drags continue to reach eligible Folder targets
+- [x] Grid and Comparison drags continue to reach eligible Folder targets
   after repeated Sorting operations, without restarting.
+  (Comparison not dropped natively in the failed state: see Future considerations.)
 - [x] The live count badge stays at its intended cursor-relative position.
-- [ ] The faded Photo drag preview remains visible during the affected drags.
-- [ ] Folder edge scrolling, Move/Copy feedback, selection batches and
+- [x] The faded Photo drag preview remains visible during the affected drags.
+  (Accepted gap: see Future considerations.)
+- [x] Folder edge scrolling, Move/Copy feedback, selection batches and
   drop/cancel cleanup retain their existing behaviour.
-- [ ] Focused regression checks and native verification cover the reproduced
+  (Edge scrolling not checked natively in the failed state: see Future considerations.)
+- [x] Focused regression checks and native verification cover the reproduced
   failure; typecheck and relevant lint checks pass.
-- [ ] While WebView hides drag data, Photos can still be dropped onto Folders,
+- [x] While WebView hides drag data, Photos can still be dropped onto Folders,
   placed on Album Pages and Slots, and swapped between Slots; Layouts can
   still be dropped onto Pages.
 - [x] Unrelated drags, such as files from outside the app, are still rejected,
@@ -164,84 +167,48 @@ Verification so far:
   It made the run exit non-zero and is fixed. Typecheck, targeted ESLint and
   `git diff --check` pass.
 - The user closed the failed app, and `npm run tauri build` rebuilt
-  `src-tauri\target\release\phalbummakr.exe` with the fix. Native verification
-  awaits WebView entering the failed state again.
+  `src-tauri\target\release\phalbummakr.exe` with the fix.
 
-## How to capture the next occurrence
+### Third captured report (fix verified natively)
 
-1. Use the rebuilt executable at
-   `src-tauri\target\release\phalbummakr.exe`, not the older Desktop copy.
-   It has already been built for this handoff. To rebuild later, run
-   `npm run tauri build`.
-2. Sort normally. The temporary diagnostics record automatically in memory;
-   nothing is uploaded or written to disk.
-3. If dragging stops working, finish a failed drag over an eligible Folder,
-   then click **Copy drag diagnostics** in the Photo pane before restarting.
-   This replaces the clipboard contents. Check for the success message.
-4. Paste the clipboard into a text file and save it, or paste it into the
-   resumed agent session. The report is lost on restart unless copied out.
-   Capture promptly: only the latest 240 entries are retained.
-5. Include whether Folder highlighting/scrolling stopped, whether the faded
-   Photo preview appeared, any error message, and the preceding action.
-   A screenshot of the failed drag is useful but not required.
+The failed state recurred in the fixed release: the faded preview vanished.
+In the report, a grid drag onto an eligible Folder had `types: []` at `drop`,
+the state that failed before. `folder:drop` still read the Photo
+(`readablePhoto: true`, `inBatch: true`) from the local drag session, and the
+copy completed (`send:start` → `send:result` → `send:finished`). A second
+drag crossed eligible Folders with hidden types and ended without a drop,
+apparently released elsewhere. Its Folder events look the same as those of
+the successful drag. (The diagnostics' `prevented` flag is `false` even for
+the accepted drag, so it does not show rejection.) In the same state, the user
+reported that Album drags work. Slot swaps and Layout drops were not reported
+separately at first. The user later confirmed that Slot swaps and Layout
+drops also work in the failed state.
 
-## Implementation and verification
+## Diagnostics removed
 
-- Temporary instrumentation lives in
-  [usePhotoDragDiagnostics.ts](../src/ui/usePhotoDragDiagnostics.ts).
-  Reports have schema 1 and marker `[DEBUG-drag-060]`.
-- Capture-phase listeners observe even rejected drag events. Deferred
-  observations record whether handlers cancelled the event and the resulting
-  effects/types. State fields describe the state at capture; badge geometry
-  is measured after dispatch and can lag the pointer's newest React update.
-- Continuous drag/mouse events are sampled independently per event type
-  (500 ms unless feedback changes); lifecycle events are retained unsampled.
-  The ring contains at most 240 entries. Unknown payload type strings are
-  replaced by `<other>`. No payload values, DOM text, image URLs, paths,
-  Folder names or document titles are read into the report.
-- `PhotoBrowser` records batch starts, cleanup reasons, Folder drop validity
-  and operation start/result/error/finish counts. Folder eligibility reasons
-  are exposed only as finite diagnostic attributes; the existing drop
-  decisions, drag-image code and badge offsets are unchanged.
-- `npm test -- src\ui\PhotoBrowser.test.tsx`: all 96 tests pass. Four new
-  tests cover handled/rejected events and privacy, bounded storage/listener
-  cleanup, alternating-event sampling, and explicit clipboard failure.
-  Existing Move/Copy, Comparison, Folder scrolling and cleanup tests pass.
-- Targeted ESLint, typecheck (also run by the build), and `git diff --check`
-  pass. `npm run tauri build` produces the release executable successfully.
-  Existing chunk-size and macOS bundle-identifier warnings are unchanged.
-- The newly built executable has not been launched against the user's Library.
-  Native clipboard export and capture of the intermittent failure await the
-  user's next session. The original running executable was left open.
+With the fix verified, the temporary diagnostics were removed:
+`usePhotoDragDiagnostics.ts`, the **Copy drag diagnostics** button and its
+messages, the `data-photo-drop-blocked` attribute, every recording call in
+`PhotoBrowser` and the four diagnostics tests. The
+`[DEBUG-drag-060]` marker no longer appears in the code. Folder drop
+eligibility is back to its original condition. The explicit error for
+missing or mismatched drag data stays. The clipboard plugin stays because
+Slot pasting uses it.
 
-## Open acceptance criteria
+After removal, `npx vitest run` (573 tests), typecheck, ESLint on
+`src\ui` and `git diff --check` pass, and `npm run tauri build`
+rebuilds the release executable.
 
-- **Drops work while WebView hides drag data:** automated replays of the
-  captured state pass for Folders, Slots, Slot swaps and Layouts. The native
-  failed state cannot be triggered on demand. Verify it in the rebuilt release
-  when WebView next enters this state, e.g. when the faded preview vanishes.
-- **Grid and Comparison drags keep working after repeated Sorting:** no fix
-  has been verified in native use. Exercise the candidate over repeated Sorting,
-  including a recurrence of the missing-types scenario.
-- **Photo drag preview remains visible:** the user identified the missing faded
-  preview as the visual difference, not badge displacement. The second report
-  shows that it marks WebView entering the failed state, one drag before drops
-  start failing. Its rendering is controlled by WebView, not by the app's drag
-  data, so the local drag session does not restore it. Decide with the user
-  whether a missing preview is acceptable when drops keep working.
-- **Preserve Folder scrolling, feedback, batches and cleanup:** existing
-  regressions pass for the diagnostic changes; native verification of the
-  eventual fix remains required.
-- **Regressions/native verification for the failure:** diagnostic regressions
-  and release compilation pass, but they do not prove the reported bug fixed.
-  Add a regression at the reproduced seam and verify the native fix.
-
+If the failure returns, record it in an addendum (`060-addendum.md`)
+or in a new issue that links here. Capture with temporary diagnostics
+again if needed; commit `6663072` shows the removed hook.
 ## Earlier considerations and inbox
 
 The earlier native drag/cleanup considerations in [034](034-drag-selected-photos.md),
 [039](039-stop-photo-grid-drag-scrolling.md) and [043](043-default-photo-drag-action.md)
-are relevant to the investigation but are not resolved by instrumentation.
-Other earlier low-priority work is outside this diagnostic scope.
+were reassessed. The local drag session does not change their native
+drag-image or cleanup notes, so they stay deferred. Other earlier
+low-priority work is outside this bug's scope.
 No inbox notes were resolved or removed.
 
 ## Code review
@@ -259,8 +226,17 @@ so alternating `drag`/`dragover` events cannot flood the report.
 
 ## Future considerations (low priority)
 
-No remaining non-blocking review findings. Remove all issue 060 instrumentation
-(hook, diagnostic attributes/button/messages, call-site recording and diagnostic
-tests) once the root cause is captured and the eventual fix is verified.
-Its retention for this handoff is explicitly approved; it is not permanent
-product functionality.
+- **Missing faded drag preview (accepted gap):** the missing preview marks
+  WebView2 entering the failed state. It is drawn by WebView, so the app
+  cannot restore it. The user accepted it as long as drops keep working, and
+  added a backlog item to warn the user and explain how to restore normal
+  behaviour ("Warn when WebView2 drag rendering degrades" in
+  [backlog.md](backlog.md)).
+- **Finished without some native checks (agreed):** the user asked to finish
+  the issue after confirming grid Folder drops, Album placement, Slot swaps
+  and Layout drops natively in the failed state. They were `fairly certain`,
+  but did not check natively, that a Comparison drag onto a Folder and Folder
+  edge scrolling also work in that state. Both use the same drag session and
+  pass the automated replay. Report any failure in an addendum or a new issue.
+
+No remaining non-blocking review findings.

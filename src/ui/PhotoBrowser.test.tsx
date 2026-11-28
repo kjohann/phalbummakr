@@ -7,10 +7,8 @@ import { addPhotoSlot, createAlbum, duplicatePage, placePhoto, type Album, type 
 import PhotoBrowser, { type SortCommandName } from "./PhotoBrowser";
 import { hasPhotoDrag, readPhotoDrag } from "./photoDrag";
 import { tauriPhotoPorts } from "./tauriPhotoPorts";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 beforeEach(() => {
   vi.stubGlobal("DragEvent", MouseEvent);
@@ -69,98 +67,6 @@ function movedRecords(photos: ReturnType<typeof photo>[], paths: string[]) {
   const name = (path: string) => path.split("/").pop();
   return paths.map((path) => ({ ...photos.find((scanned) => name(scanned.path) === name(path))!, path, revision: `moved:${path}` }));
 }
-
-describe("temporary drag diagnostics", () => {
-  async function setup() {
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "scan_photos") return { photos: [photo(0)], folders: ["private-folder"], warnings: [] };
-      if (command === "read_sort_progress") return null;
-      return "data:image/png;base64,dGVzdA==";
-    });
-    render(<PhotoBrowser root="D:\\PrivateLibrary" onSendPhotos={vi.fn(async () => [])} />);
-    const source = (await screen.findByText(photo(0).path)).closest("figure")!;
-    const target = screen.getByRole("button", { name: "Open folder private-folder" });
-    return { source, target };
-  }
-
-  it("exports handled and rejected drag events and cleanup without paths or payload values", async () => {
-    const { source, target } = await setup();
-    const transfer = photoTransfer();
-    fireEvent.dragStart(source, { dataTransfer: transfer, clientX: 20, clientY: 30 });
-    fireEvent.dragOver(target, { dataTransfer: transfer, clientX: 80, clientY: 90 });
-    fireEvent.mouseMove(window);
-    const foreignTransfer = { types: ["D:\\PrivateLibrary\\secret.jpg"], effectAllowed: "none", dropEffect: "none" };
-    fireEvent.dragOver(target, { dataTransfer: foreignTransfer, clientX: 120, clientY: 130 });
-    await waitFor(() => expect(target.classList.contains("drop-target")).toBe(false));
-    // Let the post-dispatch observations run before taking the report.
-    await Promise.resolve();
-    fireEvent.click(screen.getByRole("button", { name: "Copy drag diagnostics" }));
-    await screen.findByText("Drag diagnostics copied. Save the report before restarting.");
-    const report = vi.mocked(writeText).mock.calls[0][0];
-    expect(report).not.toContain("PrivateLibrary");
-    expect(report).not.toContain("private-folder");
-    expect(report).not.toContain(photo(0).path);
-    expect(report).not.toContain("dGVzdA==");
-    const data = JSON.parse(report);
-    expect(data.retainedEntries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ event: "photo:start", pane: "grid", batchCount: 1 }),
-      expect.objectContaining({
-        event: "native:dragover", area: "folder", eligibleTarget: true, prevented: true,
-        dropEffect: "move", x: 80, y: 90,
-      }),
-      expect.objectContaining({ event: "photo:clear:mousemove" }),
-      expect.objectContaining({
-        event: "native:dragover", eligibleTarget: false, blockedReason: "no-drag",
-        prevented: false, types: '["<other>"]', x: 120, y: 130,
-      }),
-    ]));
-  });
-
-  it("bounds the report and removes event listeners when the pane unmounts", async () => {
-    await setup();
-    for (let index = 0; index < 300; index++) fireEvent.focus(window);
-    await Promise.resolve();
-    fireEvent.click(screen.getByRole("button", { name: "Copy drag diagnostics" }));
-    await screen.findByText("Drag diagnostics copied. Save the report before restarting.");
-    const report = JSON.parse(vi.mocked(writeText).mock.calls[0][0]);
-    expect(report.retainedEntries).toHaveLength(240);
-    expect(report.totalEntries).toBe(300);
-    const remove = vi.spyOn(window, "removeEventListener");
-    cleanup();
-    expect(remove).toHaveBeenCalledWith("dragover", expect.any(Function), true);
-    expect(remove).toHaveBeenCalledWith("dragstart", expect.any(Function), true);
-    remove.mockRestore();
-  });
-
-  it("samples alternating continuous events without losing the drag start or end", async () => {
-    const { source, target } = await setup();
-    const transfer = photoTransfer();
-    fireEvent.dragStart(source, { dataTransfer: transfer });
-    for (let index = 0; index < 100; index++) {
-      fireEvent.drag(source, { dataTransfer: transfer });
-      fireEvent.dragOver(target, { dataTransfer: transfer });
-    }
-    fireEvent.dragEnd(source, { dataTransfer: transfer });
-    await Promise.resolve();
-    fireEvent.click(screen.getByRole("button", { name: "Copy drag diagnostics" }));
-    await screen.findByText("Drag diagnostics copied. Save the report before restarting.");
-    const report = JSON.parse(vi.mocked(writeText).mock.calls[0][0]);
-    expect(report.totalEntries).toBeLessThan(20);
-    expect(report.retainedEntries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ event: "native:dragstart" }),
-      expect.objectContaining({ event: "native:dragend" }),
-    ]));
-  });
-
-  it("reports clipboard failure instead of claiming diagnostics were copied", async () => {
-    await setup();
-    vi.mocked(writeText).mockRejectedValueOnce(new Error("clipboard unavailable"));
-    fireEvent.click(screen.getByRole("button", { name: "Copy drag diagnostics" }));
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent",
-      "Could not copy drag diagnostics: Error: clipboard unavailable");
-    expect(screen.queryByText("Drag diagnostics copied. Save the report before restarting.")).toBeNull();
-  });
-});
 
 it("updates Usage badges and the unused filter as the current Album changes", async () => {
   const first = photo(0);
