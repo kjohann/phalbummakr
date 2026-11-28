@@ -17,13 +17,14 @@ export function writePhotoDrag(dataTransfer: DataTransfer, photo: PlaceablePhoto
   }));
 }
 
-/** Data is only readable on drop; during dragover only the types are visible. */
-export function hasPhotoDrag(dataTransfer: DataTransfer): boolean {
-  return Array.from(dataTransfer.types ?? []).includes(PHOTO_TYPE);
+/** WebView can temporarily hide types during a known local Photo drag. */
+export function hasPhotoDrag(dataTransfer: DataTransfer, knownLocalDrag = false): boolean {
+  const types = Array.from(dataTransfer.types ?? []);
+  return types.includes(PHOTO_TYPE) || (knownLocalDrag && types.length === 0);
 }
 
-export function readPhotoDrag(dataTransfer: DataTransfer): (PlaceablePhoto & { thumbnail?: string }) | null {
-  if (!hasPhotoDrag(dataTransfer)) return null;
+export function readPhotoDrag(dataTransfer: DataTransfer, knownLocalDrag = false): (PlaceablePhoto & { thumbnail?: string }) | null {
+  if (!hasPhotoDrag(dataTransfer, knownLocalDrag)) return null;
   try {
     const value: unknown = JSON.parse(dataTransfer.getData(PHOTO_TYPE));
     if (typeof value !== "object" || value === null) return null;

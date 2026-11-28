@@ -954,7 +954,9 @@ describe("sending Photos to a Folder by dragging", () => {
     });
     render(<PhotoBrowser root="D:\\Photos" onSendPhotos={vi.fn(async () => [])} />);
     const tile = (await screen.findByText(photo(0).path)).closest("figure")!;
-    const transfer = photoTransfer();
+    const data = photoTransfer();
+    let hideTypes = false;
+    const transfer = { ...data, get types() { return hideTypes ? [] : data.types; } };
     const placed = (element: HTMLElement, top: number, bottom: number) => {
       element.getBoundingClientRect = () => new DOMRect(0, top, 340, bottom - top);
       return element;
@@ -978,6 +980,7 @@ describe("sending Photos to a Folder by dragging", () => {
     hover(screen.getByRole("button", { name: "Open folder e" }), 258);
     expect(area.scrollTop).toBeGreaterThan(0);
     const scrolled = area.scrollTop;
+    hideTypes = true;
     hover(area, 102);
     await waitFor(() => expect(area.scrollTop).toBeLessThan(scrolled));
     fireEvent.dragEnd(tile, { dataTransfer: transfer });
@@ -1256,7 +1259,7 @@ describe("Sort mode", () => {
     expect(work.getByRole("button", { name: `Select ${photo(2).path}` })).toBeTruthy();
   });
 
-  it("Alt-moves a Comparison Photo to a breadcrumb while Copy is the default", async () => {
+  it("Alt-moves a Comparison Photo to a breadcrumb while Copy is the default and drag types are hidden", async () => {
     const nested = { ...photo(0), path: `kids/${photo(0).path}` };
     const onCopyPhotos = vi.fn(async () => []);
     const { work, tile, onSendPhotos } = await browseSort({ photos: [nested, photo(1)], copyByDefault: true, onCopyPhotos });
@@ -1265,8 +1268,11 @@ describe("Sort mode", () => {
     fireEvent.click(tile(photo(0).path));
     const source = (await work.findByRole("img", { name: nested.path })).closest("figure")!;
     const target = screen.getByRole("button", { name: "Library" });
-    const transfer = photoTransfer();
+    const data = photoTransfer();
+    let hideTypes = false;
+    const transfer = { ...data, get types() { return hideTypes ? [] : data.types; } };
     fireEvent.dragStart(source, { dataTransfer: transfer });
+    hideTypes = true;
     fireEvent.dragOver(target, { dataTransfer: transfer, altKey: true });
     expect(transfer.dropEffect).toBe("move");
     expect(screen.getByText("Move 1 Photo")).toBeTruthy();
@@ -1431,6 +1437,63 @@ describe("Sort mode", () => {
   });
 
   describe("dragging selected Photos", () => {
+    it.each(["grid", "comparison"])("accepts a known %s Photo drag when WebView hides its types during dragover and drop", async (pane) => {
+      const onCopyPhotos = vi.fn(async (paths: string[], target: string) =>
+        paths.map((from) => ({ from, to: `${target}/${from}` })));
+      const { tile, work } = await browseSort({ onCopyPhotos, copyByDefault: true });
+      fireEvent.click(tile(photo(0).path));
+      fireEvent.click(tile(photo(1).path), { ctrlKey: true });
+      if (pane === "comparison") {
+        fireEvent.click(work.getByRole("button", { name: `Select ${photo(0).path}` }));
+        fireEvent.click(work.getByRole("button", { name: `Select ${photo(1).path}` }));
+      }
+      const source = pane === "grid" ? tile(photo(1).path)
+        : work.getByRole("button", { name: `Unselect ${photo(1).path}` });
+      const target = screen.getByRole("button", { name: "Open folder kids" });
+      const transfer = photoTransfer();
+      let hideTypes = false;
+      const webviewTransfer = {
+        ...transfer,
+        get types() { return hideTypes ? [] : transfer.types; },
+      };
+      fireEvent.dragStart(source, { dataTransfer: webviewTransfer });
+      hideTypes = true;
+      expect(fireEvent.dragOver(target, { dataTransfer: webviewTransfer })).toBe(false);
+      expect(target.classList.contains("drop-target-over")).toBe(true);
+      expect(webviewTransfer.dropEffect).toBe("copy");
+      fireEvent.drop(target, { dataTransfer: webviewTransfer });
+      await waitFor(() => expect(onCopyPhotos).toHaveBeenCalledWith([photo(0).path, photo(1).path], "kids"));
+    });
+
+    it("never sends Photos for empty, invalid or unrelated drag payloads", async () => {
+      const onCopyPhotos = vi.fn(async () => []);
+      const { tile } = await browseSort({ onCopyPhotos, copyByDefault: true });
+      const source = tile(photo(0).path);
+      const target = kids();
+      const unrelated = { types: [], getData: () => "", dropEffect: "none" };
+      expect(fireEvent.dragOver(target, { dataTransfer: unrelated })).toBe(true);
+      fireEvent.drop(target, { dataTransfer: unrelated });
+      fireEvent.dragStart(source, { dataTransfer: photoTransfer() });
+      expect(fireEvent.dragOver(target, { dataTransfer: unrelated })).toBe(false);
+      fireEvent.drop(target, { dataTransfer: unrelated });
+      expect(onCopyPhotos).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert").textContent).toContain("drag data was unavailable or did not match");
+      const wrongPhoto = {
+        types: [],
+        getData: () => JSON.stringify({ path: "unrelated.jpg", width: 1, height: 1, orientation: 1 }),
+        dropEffect: "none",
+      };
+      fireEvent.dragStart(source, { dataTransfer: photoTransfer() });
+      fireEvent.drop(target, { dataTransfer: wrongPhoto });
+      expect(onCopyPhotos).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert").textContent).toContain("drag data was unavailable or did not match");
+      const layout = { types: ["application/x-phalbummakr-layout"], getData: () => "layout-1", dropEffect: "none" };
+      fireEvent.dragStart(source, { dataTransfer: photoTransfer() });
+      expect(fireEvent.dragOver(target, { dataTransfer: layout })).toBe(true);
+      fireEvent.drop(target, { dataTransfer: layout });
+      expect(onCopyPhotos).not.toHaveBeenCalled();
+    });
+
     function dragTo(source: HTMLElement, target: HTMLElement) {
       const transfer = photoTransfer();
       fireEvent.dragStart(source, { dataTransfer: transfer });
