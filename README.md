@@ -41,7 +41,7 @@ where they live on disk; browsing never moves or copies originals.
 ## Sorting and copying Photos
 
 Choose **Move** or **Copy** in the Photo pane to set the default for dragging
-Photos to Folder tiles or breadcrumbs. The app starts with Move and keeps your
+Photos to Folder tiles or breadcrumbs. The app starts with Copy and keeps your
 choice across modes, Albums and Libraries for this session only.
 **Hold Alt at drop to use the opposite action**; releasing Alt restores the
 default without changing the toggle. Modifier changes update the live drag badge

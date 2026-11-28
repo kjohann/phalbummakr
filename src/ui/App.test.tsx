@@ -215,22 +215,22 @@ it("keeps the Photo drag default across modes and Libraries without persisting i
   const view = render(<App ports={ports} />);
   await screen.findByText("First");
   const copy = () => screen.getByRole("button", { name: "Copy mock default" });
-  expect(copy().getAttribute("aria-pressed")).toBe("false");
+  expect(copy().getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(copy());
-  expect(copy().getAttribute("aria-pressed")).toBe("true");
+  expect(copy().getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(modeGroup().getByRole("button", { name: "Sort" }));
-  expect(copy().getAttribute("aria-pressed")).toBe("true");
+  expect(copy().getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(modeGroup().getByRole("button", { name: "Album" }));
   await waitFor(() => expect(native.installed).toHaveBeenCalled());
   await chooseMenu("Open Album…");
   await screen.findByText("Second");
-  expect(copy().getAttribute("aria-pressed")).toBe("true");
+  expect(copy().getAttribute("aria-pressed")).toBe("false");
   expect(ports.write).not.toHaveBeenCalled();
   expect(ports.setSidePane).not.toHaveBeenCalled();
   view.unmount();
   render(<App ports={ports} />);
   await screen.findByText("Second");
-  expect(copy().getAttribute("aria-pressed")).toBe("false");
+  expect(copy().getAttribute("aria-pressed")).toBe("true");
 });
 
 it("shows only New Album and Open Album in the command bar while no Album is open", async () => {
