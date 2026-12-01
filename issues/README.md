@@ -104,6 +104,7 @@ Each issue is a thin vertical slice that leaves the app runnable.
 | 059 | [Local dependency safety](059-dependency-and-github-hardening.md) | - | todo |
 | 060 | [Photo dragging stops working during Sorting (bug)](060-intermittent-photo-drag-failure.md) | 034, 039, 043 | done |
 | 061 | [Start with Copy as the default Photo drag action](061-copy-as-default-photo-drag-action.md) | 043 | done |
+| 062 | [Stable root-first Library loading and live scan feedback](062-root-first-library-scanning.md) | 003, 037, 048 | todo |
 | 063 | [Resize the Folder area vertically](063-resizable-folder-area.md) | 020, 033 | done |
 
 Work order for the layout rework: 016, 017, 018, 019, 020, then 011.
