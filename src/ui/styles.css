@@ -306,6 +306,31 @@ body {
   padding: 8px 16px;
 }
 
+.photo-browser-body,
+.photo-browser-photos {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.photo-browser-photos {
+  overflow: auto;
+}
+
+.folder-area-resizer {
+  flex: 0 0 8px;
+  cursor: row-resize;
+  touch-action: none;
+  background: linear-gradient(to bottom, transparent 3px, #e1e4de 3px, #e1e4de 5px, transparent 5px);
+}
+
+.folder-area-resizer:hover,
+.folder-area-resizer:focus-visible {
+  outline: none;
+  background: linear-gradient(to bottom, transparent 3px, #8ea597 3px, #8ea597 5px, transparent 5px);
+}
+
 .photo-browser-tools {
   display: flex;
   flex-wrap: wrap;
@@ -695,9 +720,6 @@ body {
   align-content: start;
   overflow: auto;
   scrollbar-gutter: stable;
-  /* A shadow, not a border, so two rows fit the two-row max height exactly. */
-  box-shadow: 0 1px 0 #e1e4de;
-  margin-bottom: 10px;
 }
 
 .folder-cell {

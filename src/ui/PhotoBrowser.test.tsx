@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -551,6 +551,75 @@ it("shows the current Folder's subfolders in a Folder area apart from the Photo 
   fireEvent.click(screen.getByRole("button", { name: "Open folder kids" }));
   await screen.findByText("a.jpg");
   expect(screen.queryByRole("list", { name: "Folders" })).toBeNull();
+});
+
+it("trades space between Folders and Photos by dragging their divider or using arrow keys", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "scan_photos") return { photos: [photo(0)], folders: ["trips"], warnings: [] };
+    return "data:image/png;base64,dGVzdA==";
+  });
+  render(<PhotoBrowser root="D:\\Photos" />);
+  const folders = await screen.findByRole("list", { name: "Folders" });
+  const separator = screen.getByRole("separator", { name: "Resize the Folder area" });
+  vi.spyOn(folders, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 340, 192));
+  await waitFor(() => expect(separator.getAttribute("aria-valuemax")).toBe("492"));
+
+  fireEvent.mouseDown(separator, { button: 0, clientY: 192 });
+  fireEvent.mouseMove(window, { clientY: 292 });
+  expect(folders.style.height).toBe("292px");
+  fireEvent.mouseUp(window, { clientY: 292 });
+  expect(folders.style.height).toBe("292px");
+  expect(separator.getAttribute("aria-orientation")).toBe("horizontal");
+  fireEvent.keyDown(separator, { key: "ArrowUp" });
+  expect(folders.style.height).toBe("276px");
+  fireEvent.keyDown(separator, { key: "ArrowDown" });
+  expect(folders.style.height).toBe("292px");
+
+  fireEvent.click(screen.getByRole("button", { name: "Open folder trips" }));
+  expect(screen.queryByRole("separator", { name: "Resize the Folder area" })).toBeNull();
+  expect(screen.getByRole("list", { name: "Photos" })).toBeTruthy();
+});
+
+it("limits Folder resizing to keep both areas usable and adapts to a smaller window", async () => {
+  let resizeBody: (height: number) => void = () => {};
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (!target.classList.contains("photo-browser-body")) return;
+      resizeBody = (height) => this.callback([{ target, contentRect: new DOMRect(0, 0, 340, height) } as ResizeObserverEntry], this);
+      resizeBody(600);
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "scan_photos") return { photos: [photo(0)], folders: ["trips"], warnings: [] };
+    return "data:image/png;base64,dGVzdA==";
+  });
+  const { unmount } = render(<PhotoBrowser root="D:\\Photos" />);
+  const folders = await screen.findByRole("list", { name: "Folders" });
+  const separator = screen.getByRole("separator", { name: "Resize the Folder area" });
+  await waitFor(() => expect(separator.getAttribute("aria-valuemax")).toBe("492"));
+  vi.spyOn(folders, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 340, 192));
+  fireEvent.mouseDown(separator, { button: 0, clientY: 192 });
+  fireEvent.mouseMove(window, { clientY: 2000 });
+  expect(folders.style.height).toBe("492px");
+  fireEvent.mouseUp(window, { clientY: -2000 });
+  expect(folders.style.height).toBe("68px");
+  fireEvent.keyDown(separator, { key: "ArrowUp" });
+  expect(folders.style.height).toBe("68px");
+
+  fireEvent.mouseDown(separator, { button: 0, clientY: 192 });
+  fireEvent.mouseUp(window, { clientY: 2000 });
+  act(() => resizeBody(300));
+  expect(folders.style.height).toBe("192px");
+  expect(separator.getAttribute("aria-valuemax")).toBe("192");
+  fireEvent.mouseDown(separator, { button: 0, clientY: 192 });
+  expect(document.body.style.cursor).toBe("row-resize");
+  unmount();
+  expect(document.body.style.cursor).toBe("");
+  expect(document.body.style.userSelect).toBe("");
+  fireEvent.mouseMove(window, { clientY: 400 });
 });
 
 it("keeps the current folder on rescan and returns to a surviving ancestor with a notice if it disappears", async () => {

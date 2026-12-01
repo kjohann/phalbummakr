@@ -181,7 +181,7 @@ function spaceMenu(onSpaceContextMenu: (event: ReactMouseEvent) => void) {
   };
 }
 
-/** The current Folder's subfolders, pinned above the Photo grid: at most two rows, scrolling on their own. */
+/** The current Folder's subfolders, initially at most two rows, with a draggable lower edge. */
 function FolderArea({ folders, counts, compact, onOpenFolder, drop, onFolderContextMenu, onSpaceContextMenu, edgeScroll }: {
   folders: string[];
   counts: ReadonlyMap<string, number>;
@@ -193,16 +193,82 @@ function FolderArea({ folders, counts, compact, onOpenFolder, drop, onFolderCont
   edgeScroll: EdgeScroll;
 }) {
   const { folderRowHeight: rowHeight, columnWidth } = compact ? GRID.compact : GRID.regular;
+  const areaRef = useRef<HTMLDivElement>(null);
+  const [chosenHeight, setChosenHeight] = useState<number | null>(null);
+  const [availableHeight, setAvailableHeight] = useState(0);
+  const [measuredHeight, setMeasuredHeight] = useState(0);
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const parent = areaRef.current!.parentElement!;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === parent) setAvailableHeight(entry.contentRect.height);
+        else setMeasuredHeight(entry.contentRect.height);
+      }
+    });
+    observer.observe(parent);
+    observer.observe(areaRef.current!);
+    return () => {
+      observer.disconnect();
+      stopDrag.current?.();
+    };
+  }, []);
+  // Leave 100 px for Photos and 8 px for the divider.
+  const maxHeight = Math.max(0, availableHeight - 108);
+  const minHeight = Math.min(68, maxHeight);
+  const clampHeight = (height: number) => Math.round(Math.max(minHeight, Math.min(maxHeight, height)));
+  const height = chosenHeight === null ? undefined : clampHeight(chosenHeight);
+
+  function startResize(event: ReactMouseEvent) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = areaRef.current!.getBoundingClientRect().height;
+    const move = (event: MouseEvent) => setChosenHeight(clampHeight(startHeight + event.clientY - startY));
+    const up = (event: MouseEvent) => {
+      move(event);
+      stopDrag.current?.();
+    };
+    const blur = () => stopDrag.current?.();
+    const cursor = document.body.style.cursor;
+    const userSelect = document.body.style.userSelect;
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    window.addEventListener("blur", blur);
+    stopDrag.current = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      window.removeEventListener("blur", blur);
+      document.body.style.cursor = cursor;
+      document.body.style.userSelect = userSelect;
+      stopDrag.current = null;
+    };
+  }
+
   return (
-    <div className={compact ? "folder-area folder-area-compact" : "folder-area"} role="list" aria-label="Folders"
-      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${columnWidth}px, 1fr))`, gridAutoRows: rowHeight, maxHeight: 2 * rowHeight }}
-      onContextMenu={spaceMenu(onSpaceContextMenu)} {...edgeScroll}>
-      {folders.map((path) => (
-        <div key={path} className="folder-cell" role="listitem">
-          <FolderTile path={path} count={counts.get(path) ?? 0} compact={compact} onOpen={onOpenFolder} onContextMenu={onFolderContextMenu} drop={drop} />
-        </div>
-      ))}
-    </div>
+    <>
+      <div ref={areaRef} className={compact ? "folder-area folder-area-compact" : "folder-area"} role="list" aria-label="Folders"
+        style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${columnWidth}px, 1fr))`, gridAutoRows: rowHeight,
+          height, maxHeight: chosenHeight === null ? Math.min(2 * rowHeight, maxHeight) : maxHeight }}
+        onContextMenu={spaceMenu(onSpaceContextMenu)} {...edgeScroll}>
+        {folders.map((path) => (
+          <div key={path} className="folder-cell" role="listitem">
+            <FolderTile path={path} count={counts.get(path) ?? 0} compact={compact} onOpen={onOpenFolder} onContextMenu={onFolderContextMenu} drop={drop} />
+          </div>
+        ))}
+      </div>
+      <div className="folder-area-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize the Folder area"
+        aria-valuemin={minHeight} aria-valuemax={maxHeight}
+        aria-valuenow={height ?? Math.min(measuredHeight, maxHeight)}
+        tabIndex={0} onMouseDown={startResize} onKeyDown={(event) => {
+          const step = event.key === "ArrowDown" ? 16 : event.key === "ArrowUp" ? -16 : 0;
+          if (!step) return;
+          event.preventDefault();
+          setChosenHeight(clampHeight((height ?? areaRef.current!.getBoundingClientRect().height) + step));
+        }} />
+    </>
   );
 }
 
@@ -844,49 +910,53 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
             title="Only Photos not used in this Album" onChange={setUnusedOnly} />
         </div>
       )}
-      {folders.length > 0 && <FolderArea key={`${root}:${folder}`} folders={folders} counts={folderCounts} compact={compact} onOpenFolder={openFolder} drop={drop}
-        onFolderContextMenu={openFolderMenu("folder")} onSpaceContextMenu={spaceContextMenu} edgeScroll={edgeScroll} />}
-      {notice && <p className="photo-empty" role="status">{notice}</p>}
-      {moveMessage && (moveMessage.failed
-        ? <p className="error-banner" role="alert">{moveMessage.text}</p>
-        : <p className="photo-empty" role="status">{moveMessage.text}</p>)}
-      {error && <p className="error-banner" role="alert">{error}</p>}
-      {pendingIdentities > 0 && <p className="photo-empty" role="status">
-        Checking Photo Usage... {pendingIdentities} Photos remaining.{unusedOnly && " Unresolved Photos are excluded from Unused."}
-      </p>}
-      {unknownMissing.length > 0 && <p className="usage-warning" role="status">
-        Duplicate check incomplete: {unknownMissing.length} Missing Photo(s) have no known content identity.
-      </p>}
-      {identityErrors.length > 0 && <div className="error-banner" role="alert">
-        <p>Photo Usage check failed.</p>
-        <ul>{identityErrors.map((identity) => <li key={identity.path}>
-          {identity.path}: {identity.status === "error" && identity.message}
-        </li>)}</ul>
-        <button type="button" className="button-quiet" onClick={contentIndex.retry}>Retry Usage check</button>
-      </div>}
-      {progressError && <p className="error-banner" role="alert">{progressError}</p>}
-      {result && result.warnings.length > 0 && (
-        <details className="photo-warnings">
-          <summary>{result.warnings.length} scan warning(s)</summary>
-          <ul>{result.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
-        </details>
-      )}
-      {!loading && result && photos.length === 0 && (
-        <p className="photo-empty">{result.photos.length === 0 && result.folders.length === 0
-          ? "No Photos yet. Add JPEG or PNG files to this Library, then rescan."
-          : unusedOnly && album && (pendingIdentities > 0 || unknownMissing.length > 0 || identityErrors.length > 0)
-            ? "No verified unused Photos in this folder yet."
-            : unusedOnly && album ? "No unused Photos in this folder." : "No Photos in this folder."}</p>
-      )}
-      {result && <PhotoGrid key={`${root}:${folder}:${unusedOnly}`} root={root} generation={result.generation}
-        photos={photos} usage={usage} compact={compact}
-        onDragStart={startDrag("grid")} onDragEnd={endDrag} dragging={dragged !== null}
-        shown={sortActive ? comparison.shown : []} moving={movingPhotos}
-        reviewed={sortActive && progress ? progress.reviewed : NO_PHOTOS}
-        initialScrollTop={sortActive && progress ? progress.positions.get(folder)?.scrollTop ?? 0 : undefined}
-        onScrollChange={sortActive ? (scrollTop) => updateProgress((current) => rememberScroll(current, folder, scrollTop)) : undefined}
-        onPhotoClick={photoClick} onPhotoContextMenu={openMenu("grid")}
-        onSpaceContextMenu={spaceContextMenu} />}
+      <div className="photo-browser-body">
+        {folders.length > 0 && <FolderArea key={`${root}:${folder}`} folders={folders} counts={folderCounts} compact={compact} onOpenFolder={openFolder} drop={drop}
+          onFolderContextMenu={openFolderMenu("folder")} onSpaceContextMenu={spaceContextMenu} edgeScroll={edgeScroll} />}
+        <div className="photo-browser-photos">
+          {notice && <p className="photo-empty" role="status">{notice}</p>}
+          {moveMessage && (moveMessage.failed
+            ? <p className="error-banner" role="alert">{moveMessage.text}</p>
+            : <p className="photo-empty" role="status">{moveMessage.text}</p>)}
+          {error && <p className="error-banner" role="alert">{error}</p>}
+          {pendingIdentities > 0 && <p className="photo-empty" role="status">
+            Checking Photo Usage... {pendingIdentities} Photos remaining.{unusedOnly && " Unresolved Photos are excluded from Unused."}
+          </p>}
+          {unknownMissing.length > 0 && <p className="usage-warning" role="status">
+            Duplicate check incomplete: {unknownMissing.length} Missing Photo(s) have no known content identity.
+          </p>}
+          {identityErrors.length > 0 && <div className="error-banner" role="alert">
+            <p>Photo Usage check failed.</p>
+            <ul>{identityErrors.map((identity) => <li key={identity.path}>
+              {identity.path}: {identity.status === "error" && identity.message}
+            </li>)}</ul>
+            <button type="button" className="button-quiet" onClick={contentIndex.retry}>Retry Usage check</button>
+          </div>}
+          {progressError && <p className="error-banner" role="alert">{progressError}</p>}
+          {result && result.warnings.length > 0 && (
+            <details className="photo-warnings">
+              <summary>{result.warnings.length} scan warning(s)</summary>
+              <ul>{result.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+            </details>
+          )}
+          {!loading && result && photos.length === 0 && (
+            <p className="photo-empty">{result.photos.length === 0 && result.folders.length === 0
+              ? "No Photos yet. Add JPEG or PNG files to this Library, then rescan."
+              : unusedOnly && album && (pendingIdentities > 0 || unknownMissing.length > 0 || identityErrors.length > 0)
+                ? "No verified unused Photos in this folder yet."
+                : unusedOnly && album ? "No unused Photos in this folder." : "No Photos in this folder."}</p>
+          )}
+          {result && <PhotoGrid key={`${root}:${folder}:${unusedOnly}`} root={root} generation={result.generation}
+            photos={photos} usage={usage} compact={compact}
+            onDragStart={startDrag("grid")} onDragEnd={endDrag} dragging={dragged !== null}
+            shown={sortActive ? comparison.shown : []} moving={movingPhotos}
+            reviewed={sortActive && progress ? progress.reviewed : NO_PHOTOS}
+            initialScrollTop={sortActive && progress ? progress.positions.get(folder)?.scrollTop ?? 0 : undefined}
+            onScrollChange={sortActive ? (scrollTop) => updateProgress((current) => rememberScroll(current, folder, scrollTop)) : undefined}
+            onPhotoClick={photoClick} onPhotoContextMenu={openMenu("grid")}
+            onSpaceContextMenu={spaceContextMenu} />}
+        </div>
+      </div>
       {sort?.host && createPortal(<SortView root={root} photos={shownPhotos} selected={comparison.selected} usage={usage} leaving={movingPhotos}
         zoom={sort.zoom ?? 1} onZoomChange={sort.onZoomChange}
         onToggleSelected={(path) => setComparison((current) => toggleSelected(current, path))}
