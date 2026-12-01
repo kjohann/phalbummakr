@@ -1,6 +1,6 @@
 # 063 - Resize the Folder area vertically
 
-Status: doing · Type: tweak · Depends on: 020, 033
+Status: done · Type: tweak · Depends on: 020, 033
 
 ## What
 
@@ -46,3 +46,12 @@ full frontend test suite.
 - 028's grid arrow-key scrolling remains deferred; separator key events are
   kept out of Photo navigation by the existing separator guard.
 - No inbox notes were resolved by this change.
+
+## Code review
+
+- Standards: no significant issues found.
+- Spec: no significant issues found.
+
+## Future considerations (low priority)
+
+- None raised by the final review.
