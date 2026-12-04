@@ -412,6 +412,7 @@ it.each([
     if (command === "scan_photos") return {
       photos: [first, identical, extra], folders: ["empty", "holiday", "holiday/beach", "holiday-extra"],
       warnings: ["bad.png: invalid PNG"],
+      unverified: ["bad.png"],
     };
     if (command === "read_sort_progress") return JSON.stringify({ reviewed: [first.path], folders: {} });
     if (command === "write_sort_progress") return undefined;
@@ -454,6 +455,7 @@ it("updates affected Folder counts after moves, copies and a Rescan", async () =
     if (command === "scan_photos") return {
       photos: ++scans === 1 ? [first, nested, existing] : [moved, existing, added],
       folders: ["source", "source/nested", "target", "target/deep"], warnings: ["bad.png: invalid PNG"],
+      unverified: ["bad.png"],
     };
     if (command === "read_photos") return (args as { paths: string[] }).paths.map((path) => ({ ...first, path }));
     return "data:image/png;base64,dGVzdA==";
@@ -693,6 +695,7 @@ it("rescans added and removed Photos, reports warnings, and keeps the grid when 
       photos: [{ ...photo(scanned === 1 ? 0 : 1), path: `holiday/photo-${scanned === 1 ? 0 : 1}.jpg` }],
       folders: ["holiday"],
       warnings: scanned === 1 ? [] : ["bad.jpg: invalid JPEG"],
+      unverified: scanned === 1 ? [] : ["bad.jpg"],
     };
   });
   render(<PhotoBrowser root={"D:\\Photos"} />);
@@ -709,6 +712,162 @@ it("rescans added and removed Photos, reports warnings, and keeps the grid when 
   await screen.findByText(/Could not scan the Library:.*Library disconnected/);
   expect(screen.getByText("photo-1.jpg")).toBeTruthy();
   expect(within(screen.getByRole("navigation")).getByText("holiday").getAttribute("aria-current")).toBe("page");
+});
+
+it("retains an unverifiable Photo in the grid and Comparison while removing a confirmed deletion", async () => {
+  const [unverified, removed] = [photo(0), photo(1)];
+  let scans = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "scan_photos") return ++scans === 1
+      ? { photos: [unverified, removed], folders: [], warnings: [], unverified: [] }
+      : { photos: [], folders: [], warnings: ["photo-0.jpg: read failed"], unverified: [unverified.path] };
+    if (command === "read_sort_progress") return null;
+    return "data:image/png;base64,dGVzdA==";
+  });
+  const host = document.createElement("section");
+  document.body.append(host);
+  try {
+    render(<PhotoBrowser root="D:\\Photos" mode="sort"
+      sort={{ host, active: true, onComparisonChange: () => undefined }} />);
+    fireEvent.click(await screen.findByText(unverified.path));
+    await within(host).findByRole("img", { name: unverified.path });
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    await screen.findByText("photo-0.jpg: read failed");
+    expect(within(screen.getByRole("list", { name: "Photos" })).getByText(unverified.path)).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Photos" })).queryByText(removed.path)).toBeNull();
+    expect(within(host).getByRole("img", { name: unverified.path })).toBeTruthy();
+    expect(screen.getAllByLabelText("Could not verify").length).toBeGreaterThanOrEqual(2);
+  } finally {
+    host.remove();
+  }
+});
+
+it("does not describe an unverifiable Photo as missing when its identity check cannot find it", async () => {
+  const missing = photo(0);
+  let scans = 0;
+  vi.mocked(tauriPhotoPorts.index).mockImplementation(async (_root, paths) => ({
+    identities: paths.map((path) => scans === 1
+      ? { path, status: "ready", hash: "hash" }
+      : { path, status: "missing", hash: null }),
+    hashedFiles: 0, hashedBytes: 0, cacheHits: 0, elapsedMs: 0,
+  }));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "scan_photos") return ++scans === 1
+      ? { photos: [missing], folders: [], warnings: [], unverified: [] }
+      : { photos: [], folders: [], warnings: ["read failed"], unverified: [missing.path] };
+    return "data:image/png;base64,dGVzdA==";
+  });
+  render(<PhotoBrowser root="D:\\Photos" />);
+  await screen.findByText(missing.path);
+  fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+  await screen.findByText("read failed");
+  await screen.findByLabelText("Could not verify");
+  expect(screen.queryByText(/Missing Photo/)).toBeNull();
+});
+
+it("reports an operation failure when copying an unverifiable Photo", async () => {
+  let scans = 0;
+  const copy = vi.fn(async () => { throw new Error("USB disconnected"); });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "scan_photos") return ++scans === 1
+      ? { photos: [photo(0)], folders: ["target"], warnings: [], unverified: [] }
+      : { photos: [], folders: ["target"], warnings: ["read failed"], unverified: [photo(0).path] };
+    return "data:image/png;base64,dGVzdA==";
+  });
+  render(<PhotoBrowser root="D:\\Photos" onCopyPhotos={copy} />);
+  await screen.findByText(photo(0).path);
+  fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+  await screen.findByText("read failed");
+  fireEvent.contextMenu(screen.getByText(photo(0).path));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Copy to Folder..." }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Copy to Folder..." })).getByRole("menuitem", { name: "target" }));
+  expect(await screen.findByText(/Could not copy.*USB disconnected/)).toBeTruthy();
+  expect(copy).toHaveBeenCalledWith([photo(0).path], "target");
+});
+
+it("preserves unverifiable saved progress loaded after a scan but forgets confirmed removals", async () => {
+  let load!: (value: string) => void;
+  const writes: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "scan_photos") return {
+      photos: [photo(0)], folders: [], warnings: ["lost: read failed"], unverified: ["lost"],
+    };
+    if (command === "read_sort_progress") return new Promise<string>((resolve) => { load = resolve; });
+    if (command === "write_sort_progress") { writes.push((args as { json: string }).json); return undefined; }
+    return "data:image/png;base64,dGVzdA==";
+  });
+  const host = document.createElement("section");
+  document.body.append(host);
+  try {
+    render(<PhotoBrowser root="D:\\Photos" mode="sort"
+      sort={{ host, active: true, onComparisonChange: () => undefined }} />);
+    const tile = await screen.findByText(photo(0).path);
+    await waitFor(() => expect(load).toBeDefined());
+    await act(async () => load(JSON.stringify({
+      reviewed: ["lost/hidden.jpg", "removed.jpg"],
+      folders: {
+        "": { scrollTop: 0, shown: "removed.jpg" },
+        lost: { scrollTop: 20, shown: "lost/hidden.jpg" },
+        removed: { scrollTop: 10, shown: null },
+      },
+    })));
+    expect(screen.queryByText("hidden.jpg")).toBeNull();
+    fireEvent.contextMenu(tile);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark as reviewed" }));
+    await waitFor(() => expect(writes.length).toBeGreaterThan(0));
+    const saved = JSON.parse(writes.at(-1)!);
+    expect(saved.reviewed).toEqual(["lost/hidden.jpg", photo(0).path]);
+    expect(saved.folders.lost).toEqual({ scrollTop: 20, shown: "lost/hidden.jpg" });
+    expect(saved.folders[""]).toEqual({ scrollTop: 0, shown: null });
+    expect(saved.folders.removed).toBeUndefined();
+  } finally {
+    host.remove();
+  }
+});
+
+it("keeps an unverifiable Folder and reports uncertain counts until a later scan confirms removal", async () => {
+  const nested = { ...photo(0), path: "trip/kids/a.jpg" };
+  let scans = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "scan_photos") {
+      scans++;
+      if (scans === 1) return { photos: [nested], folders: ["trip", "trip/kids"], warnings: [], unverified: [] };
+      if (scans === 2) return { photos: [], folders: ["trip"], warnings: ["trip/kids: read failed"], unverified: ["trip/kids"] };
+      return { photos: [], folders: ["trip"], warnings: [], unverified: [] };
+    }
+    return "data:image/png;base64,dGVzdA==";
+  });
+  render(<PhotoBrowser root="D:\\Photos" />);
+  const trip = await screen.findByRole("button", { name: "Open folder trip" });
+  fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+  await screen.findByText("trip/kids: read failed");
+  expect(document.getElementById(trip.getAttribute("aria-describedby")!)?.textContent).toContain("count may be incomplete");
+  fireEvent.click(trip);
+  const kids = screen.getByRole("button", { name: "Open folder kids" });
+  expect(within(kids).getByLabelText("Could not verify")).toBeTruthy();
+  fireEvent.click(kids);
+  expect(screen.getByText("a.jpg")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+  await screen.findByText(/trip\/kids.*no longer available/);
+  expect(screen.queryByText("a.jpg")).toBeNull();
+});
+
+it("keeps the previous snapshot when a scan cannot identify the affected area", async () => {
+  let scans = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "scan_photos") return ++scans === 1
+      ? { photos: [photo(0)], folders: ["empty"], warnings: [], unverified: [] }
+      : { photos: [], folders: [], warnings: ["entry could not be read"], unverified: [""] };
+    return "data:image/png;base64,dGVzdA==";
+  });
+  render(<PhotoBrowser root="D:\\Photos" />);
+  await screen.findByText(photo(0).path);
+  fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+  await screen.findByText("entry could not be read");
+  expect(screen.getByText(photo(0).path)).toBeTruthy();
+  const folder = screen.getByRole("button", { name: "Open folder empty" });
+  expect(within(folder).getByLabelText("Could not verify")).toBeTruthy();
+  expect(document.getElementById(folder.getAttribute("aria-describedby")!)?.textContent).toContain("? Photos");
 });
 
 it("keeps the grid and its scroll position on rescan, retrying only failed thumbnails", async () => {
@@ -1000,13 +1159,13 @@ describe("Sort mode", () => {
   }
 
   async function browseSort({ photos = [0, 1, 2].map(photo), folders = ["kids", "kids/small", ".hidden"], album = null as Album | null,
-    saved = null as string | null, warnings = [] as string[],
+    saved = null as string | null, warnings = [] as string[], unverified = [] as string[],
     onSendPhotos = vi.fn(async (): Promise<PhotoMove[]> => []), onCopyPhotos = vi.fn(async (): Promise<PhotoMove[]> => []), copyByDefault = false,
     onCreateFolder = vi.fn(async (parent: string, name: string) => parent ? `${parent}/${name}` : name),
     zoom = 1, onZoomChange = vi.fn() as (change: (zoom: number) => number) => void } = {}) {
     const writes: Array<{ reviewed: string[]; folders: Record<string, { scrollTop: number; shown: string | null }> }> = [];
     vi.mocked(invoke).mockImplementation(async (command, args) => {
-      if (command === "scan_photos") return { photos, folders, warnings };
+      if (command === "scan_photos") return { photos, folders, warnings, unverified };
       if (command === "read_photos") return movedRecords(photos, (args as { paths: string[] }).paths);
       if (command === "read_sort_progress") return saved;
       if (command === "write_sort_progress") {
@@ -1777,6 +1936,7 @@ describe("Sort mode", () => {
       const saved = JSON.stringify({ reviewed: [used.path, unused.path, "unreadable.jpg", nested.path], folders: {} });
       const { tile, lastWrite } = await browseSort({
         photos: [used, unused, nested], folders: ["kids"], album, saved, warnings: ["unreadable.jpg: could not read"],
+        unverified: ["unreadable.jpg"],
       });
       await waitFor(() => expect(reviewedMark(tile(unused.path))).toBeTruthy());
       fireEvent.scroll(screen.getByLabelText("Photo grid"), { target: { scrollTop: 1 } });

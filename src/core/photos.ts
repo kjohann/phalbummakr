@@ -17,6 +17,12 @@ export interface PhotoScan {
   /** All scanned folders relative to the Library root, with forward slashes, including empty folders. */
   folders: string[];
   warnings: string[];
+  /** Paths whose absence cannot be verified; a Folder includes its descendants and "" means the whole Library. */
+  unverified: string[];
+}
+
+export function isUnverified(path: string, areas: readonly string[]): boolean {
+  return areas.some((area) => area === "" || path === area || path.startsWith(`${area}/`));
 }
 
 export interface PhotoPreviewPorts {

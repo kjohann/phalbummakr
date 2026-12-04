@@ -232,6 +232,7 @@ describe("scanAfterMove", () => {
       photos: [early, scanned("trips/a.jpg", 2000), scanned("trips/b.jpg", 2000), later],
       folders: ["kids", "trips"],
       warnings: ["bad.jpg: invalid JPEG"],
+      unverified: ["bad.jpg"],
     };
     const moves = [{ from: "trips/a.jpg", to: "kids/a.jpg" }, { from: "trips/b.jpg", to: "kids/b (2).jpg" }];
     const moved = [{ ...scanned("kids/b (2).jpg", 2000), revision: "new:b" }, { ...scanned("kids/a.jpg", 2000), revision: "new:a" }];
@@ -252,7 +253,7 @@ describe("scanAfterMove", () => {
   });
 
   it("orders paths with the same capture date by code point, as the Rust scan does", () => {
-    const scan = { photos: [scanned("\u{1F600}.jpg", 1000)], folders: [], warnings: [] };
+    const scan = { photos: [scanned("\u{1F600}.jpg", 1000)], folders: [], warnings: [], unverified: [] };
     const next = scanAfterMove(scan, [{ from: "a/\uFF5E.jpg", to: "\uFF5E.jpg" }], [scanned("\uFF5E.jpg", 1000)]);
     expect(next.photos.map(({ path }) => path)).toEqual(["\uFF5E.jpg", "\u{1F600}.jpg"]);
   });

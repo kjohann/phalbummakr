@@ -133,7 +133,7 @@ function useViewZoom(view: HTMLElement | null, zoom: number, onZoomChange: ((cha
   });
 }
 /** Sort mode's work area: one Photo shown large, or a Comparison of any number in a grid, zoomed as a whole. */
-export default function SortView({ root, photos, selected, usage, leaving = [], zoom = 1, onZoomChange, onToggleSelected, onContextMenu, onDragStart, onDragEnd }: {
+export default function SortView({ root, photos, selected, usage, leaving = [], unverified = [], zoom = 1, onZoomChange, onToggleSelected, onContextMenu, onDragStart, onDragEnd }: {
   root: string;
   photos: Photo[];
   /** Paths of the Selected Photos; ignored for a single Photo, which always counts as selected. */
@@ -141,6 +141,7 @@ export default function SortView({ root, photos, selected, usage, leaving = [], 
   usage: ReadonlyMap<string, PhotoUsageState>;
   /** Photos being moved away, which fade out until the move is done. */
   leaving?: readonly string[];
+  unverified?: readonly string[];
   /** How much the work area is zoomed, 1 being 100%. */
   zoom?: number;
   onZoomChange?: (change: ZoomChange) => void;
@@ -169,6 +170,7 @@ export default function SortView({ root, photos, selected, usage, leaving = [], 
           <SortPhoto root={root} photo={photo} usage={usageForPhoto(usage, photo.path)} />
           <span className="sort-photo-caption">
             <span className="photo-name">{name}</span>
+            {unverified.includes(photo.path) && <span className="photo-unverified" aria-label="Could not verify">Could not verify</span>}
             {isSelected && <span className="sort-photo-selected">Selected</span>}
           </span>
         </>;

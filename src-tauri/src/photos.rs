@@ -22,6 +22,7 @@ pub struct ScanResult {
     pub photos: Vec<Photo>,
     pub folders: Vec<String>,
     pub warnings: Vec<String>,
+    pub unverified: Vec<String>,
 }
 
 pub fn scan_library(root: &Path) -> Result<ScanResult, String> {
@@ -30,6 +31,7 @@ pub fn scan_library(root: &Path) -> Result<ScanResult, String> {
         photos: Vec::new(),
         folders: Vec::new(),
         warnings: Vec::new(),
+        unverified: Vec::new(),
     };
     scan_folder(&root, &root, &mut result)?;
     result.photos.sort_by(|a, b| {
@@ -38,6 +40,8 @@ pub fn scan_library(root: &Path) -> Result<ScanResult, String> {
             .then(a.path.cmp(&b.path))
     });
     result.folders.sort();
+    result.unverified.sort();
+    result.unverified.dedup();
     Ok(result)
 }
 
@@ -48,6 +52,9 @@ fn scan_folder(root: &Path, folder: &Path, result: &mut ScanResult) -> Result<()
             Ok(entry) => entry,
             Err(error) => {
                 result.warnings.push(error.to_string());
+                result
+                    .unverified
+                    .push(relative_path(root, folder).unwrap_or_default());
                 continue;
             }
         };
@@ -56,6 +63,10 @@ fn scan_folder(root: &Path, folder: &Path, result: &mut ScanResult) -> Result<()
             Ok(kind) => kind,
             Err(error) => {
                 result.warnings.push(format!("{}: {error}", path.display()));
+                result.unverified.push(
+                    relative_path(root, &path)
+                        .unwrap_or_else(|_| relative_path(root, folder).unwrap_or_default()),
+                );
                 continue;
             }
         };
@@ -71,16 +82,29 @@ fn scan_folder(root: &Path, folder: &Path, result: &mut ScanResult) -> Result<()
                 Ok(relative) => result.folders.push(relative),
                 Err(error) => {
                     result.warnings.push(format!("{}: {error}", path.display()));
+                    result
+                        .unverified
+                        .push(relative_path(root, folder).unwrap_or_default());
                     continue;
                 }
             }
             if let Err(error) = scan_folder(root, &path, result) {
                 result.warnings.push(format!("{}: {error}", path.display()));
+                result.unverified.push(
+                    relative_path(root, &path)
+                        .unwrap_or_else(|_| relative_path(root, folder).unwrap_or_default()),
+                );
             }
         } else if kind.is_file() && is_photo(&path) {
             match read_photo(root, &path, &mut result.warnings) {
                 Ok(photo) => result.photos.push(photo),
-                Err(error) => result.warnings.push(format!("{}: {error}", path.display())),
+                Err(error) => {
+                    result.warnings.push(format!("{}: {error}", path.display()));
+                    result.unverified.push(
+                        relative_path(root, &path)
+                            .unwrap_or_else(|_| relative_path(root, folder).unwrap_or_default()),
+                    );
+                }
             }
         }
     }
@@ -532,6 +556,48 @@ pub(crate) mod tests {
         assert_eq!(result.warnings.len(), 1);
         assert!(result.warnings[0].contains("broken.jpg"));
         assert!(scan_library(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn identifies_unreadable_paths_without_marking_metadata_warnings_unverifiable() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("broken.jpg"), "not a JPEG").unwrap();
+        let path = dir.path().join("dated.jpg");
+        write_exif_photo(&path, 1);
+        let mut bytes = fs::read(&path).unwrap();
+        let date = bytes
+            .windows(19)
+            .position(|bytes| bytes == b"2020:01:02 03:04:05")
+            .unwrap();
+        bytes[date] = b'X';
+        fs::write(path, bytes).unwrap();
+
+        let result = serde_json::to_value(scan_library(dir.path()).unwrap()).unwrap();
+        assert_eq!(result["unverified"], serde_json::json!(["broken.jpg"]));
+        assert_eq!(result["photos"].as_array().unwrap().len(), 1);
+        assert_eq!(result["warnings"].as_array().unwrap().len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn identifies_an_unreadable_folder_and_keeps_other_folders_scannable() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        write_photo(&dir.path().join("available.png"));
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&blocked)
+            .unwrap();
+        let result = scan_library(dir.path()).unwrap();
+        assert_eq!(result.unverified, ["blocked"]);
+        assert_eq!(result.photos.len(), 1);
+        assert_eq!(result.warnings.len(), 1);
     }
 
     #[test]

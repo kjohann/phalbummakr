@@ -2814,7 +2814,7 @@ it("keeps the sibling Photo browser in sync with edits and Album switches", asyn
   const { ports, files } = disk();
   files.set("Other", serializeAlbum(createAlbum({ name: "Other", pageCount: 2 })));
   const photo = { path: "tree.jpg", width: 6000, height: 4000, orientation: 1, captureDate: 0, revision: "1" };
-  vi.spyOn(tauriPhotoPorts, "scan").mockResolvedValue({ photos: [photo], folders: [], warnings: [] });
+  vi.spyOn(tauriPhotoPorts, "scan").mockResolvedValue({ photos: [photo], folders: [], warnings: [], unverified: [] });
   vi.spyOn(tauriPhotoPorts, "thumbnail").mockResolvedValue("data:image/png;base64,dGVzdA==");
   function Workspace() {
     const [album, setAlbum] = useState<Album | null>(null);

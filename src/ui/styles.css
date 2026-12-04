@@ -597,6 +597,19 @@ body {
   text-align: center;
 }
 
+.photo-unverified {
+  padding: 2px 4px;
+  background: #593c00;
+  color: #fff;
+  font-size: 0.75rem;
+}
+
+.photo-preview > .photo-unverified {
+  position: absolute;
+  left: 3px;
+  bottom: 3px;
+}
+
 .folder-area-compact .folder-photo-count {
   top: 3px;
   right: 3px;

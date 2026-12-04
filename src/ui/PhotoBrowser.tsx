@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEven
 import { createPortal } from "react-dom";
 import {
   afterMove, canStepFolder, clearFolderReviewed, currentFolder, EMPTY_COMPARISON, folderNameProblem, folderRenameProblem,
-  contentPhotoUsage, historyAfterRename, historyAfterRescan, isProtectedFolder, parentFolder, photosUpTo, progressAfterCopy, progressAfterMove, progressAfterRename, progressAfterRescan, usageForPhoto,
+  contentPhotoUsage, historyAfterRename, historyAfterRescan, isProtectedFolder, isUnverified, parentFolder, photosUpTo, progressAfterCopy, progressAfterMove, progressAfterRename, progressAfterRescan, usageForPhoto,
   rememberScroll, renamedPath, scanAfterMove, setReviewed, showInProgress, showPhoto, START_FOLDER_HISTORY, stepFolder, stepPhoto,
   photosActedOn, toggleComparison, toggleSelected, visitFolder, withoutPhotos,
   type Album, type Comparison, type ContentIndexStats, type FolderHistory, type FolderRename, type Photo, type PhotoCopy, type PhotoIdentity, type PhotoMove, type PhotoPane, type PhotoScan, type PhotoUsageState, type ZoomChange,
@@ -94,9 +94,9 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
 
 const NO_PHOTOS: ReadonlySet<string> = new Set();
 
-function PhotoThumbnail({ root, photo, generation, usage, compact, onDragStart, onDragEnd, shown, reviewed, moving, onClick, onContextMenu }: {
+function PhotoThumbnail({ root, photo, generation, usage, compact, onDragStart, onDragEnd, shown, reviewed, moving, unverified, onClick, onContextMenu }: {
   root: string; photo: Photo; generation: number; usage: PhotoUsageState; compact: boolean; onDragStart: PhotoDragStart; onDragEnd: () => void;
-  shown: boolean; reviewed: boolean; moving: boolean; onClick?: PhotoClick; onContextMenu?: PhotoClick;
+  shown: boolean; reviewed: boolean; moving: boolean; unverified: boolean; onClick?: PhotoClick; onContextMenu?: PhotoClick;
 }) {
   const [source, setSource] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -136,6 +136,7 @@ function PhotoThumbnail({ root, photo, generation, usage, compact, onDragStart, 
         {!source && !error && <span className="photo-placeholder">{compact ? "…" : "Loading..."}</span>}
         {error && <span className="photo-failure" role="alert" title={error}>{compact ? "!" : "Thumbnail unavailable. Rescan to retry."}</span>}
         <UsageBadge usage={usage} />
+        {unverified && <span className="photo-unverified" aria-label="Could not verify">Could not verify</span>}
         {reviewed && <span className="photo-reviewed" aria-label="Reviewed" title="Reviewed">✓</span>}
         {moving && <span className="photo-busy" aria-hidden="true" />}
       </div>
@@ -147,13 +148,13 @@ function PhotoThumbnail({ root, photo, generation, usage, compact, onDragStart, 
   );
 }
 
-function FolderTile({ path, count, compact, onOpen, onContextMenu, drop }: {
-  path: string; count: number; compact: boolean; onOpen: (path: string) => void; onContextMenu: PhotoClick; drop: FolderDrop;
+function FolderTile({ path, count, uncertain, unverified, compact, onOpen, onContextMenu, drop }: {
+  path: string; count: number; uncertain: boolean; unverified: boolean; compact: boolean; onOpen: (path: string) => void; onContextMenu: PhotoClick; drop: FolderDrop;
 }) {
   const name = path.split("/").pop();
   const target = drop(path);
   const countId = useId();
-  const formattedCount = count.toLocaleString();
+  const formattedCount = uncertain ? (count ? `${count.toLocaleString()}?` : "?") : count.toLocaleString();
   return (
     <button type="button" title={path} aria-label={`Open folder ${name}`} aria-describedby={countId} onClick={() => onOpen(path)}
       onContextMenu={(event) => { event.preventDefault(); onContextMenu(path, event); }}
@@ -163,8 +164,9 @@ function FolderTile({ path, count, compact, onOpen, onContextMenu, drop }: {
           <path d="M3 9V5h16l5 5h21v26H3V9Z" fill="currentColor" />
         </svg>
         <span id={countId} className="folder-photo-count" title="Photos in this Folder and its subfolders">
-          {formattedCount}<span className="folder-photo-count-description"> Photos in this Folder and its subfolders</span>
+          {formattedCount}<span className="folder-photo-count-description"> Photos in this Folder and its subfolders{uncertain && "; count may be incomplete"}</span>
         </span>
+        {unverified && <span className="photo-unverified" aria-label="Could not verify">Could not verify</span>}
         {compact && <span className="photo-name">{name}</span>}
       </span>
       {!compact && <span className="photo-name">{name}</span>}
@@ -182,9 +184,10 @@ function spaceMenu(onSpaceContextMenu: (event: ReactMouseEvent) => void) {
 }
 
 /** The current Folder's subfolders, initially at most two rows, with a draggable lower edge. */
-function FolderArea({ folders, counts, compact, onOpenFolder, drop, onFolderContextMenu, onSpaceContextMenu, edgeScroll }: {
+function FolderArea({ folders, counts, unverified, compact, onOpenFolder, drop, onFolderContextMenu, onSpaceContextMenu, edgeScroll }: {
   folders: string[];
   counts: ReadonlyMap<string, number>;
+  unverified: readonly string[];
   compact: boolean;
   onOpenFolder: (folder: string) => void;
   drop: FolderDrop;
@@ -255,7 +258,9 @@ function FolderArea({ folders, counts, compact, onOpenFolder, drop, onFolderCont
         onContextMenu={spaceMenu(onSpaceContextMenu)} {...edgeScroll}>
         {folders.map((path) => (
           <div key={path} className="folder-cell" role="listitem">
-            <FolderTile path={path} count={counts.get(path) ?? 0} compact={compact} onOpen={onOpenFolder} onContextMenu={onFolderContextMenu} drop={drop} />
+            <FolderTile path={path} count={counts.get(path) ?? 0}
+              uncertain={unverified.some((area) => isUnverified(path, [area]) || area.startsWith(`${path}/`))}
+              unverified={isUnverified(path, unverified)} compact={compact} onOpen={onOpenFolder} onContextMenu={onFolderContextMenu} drop={drop} />
           </div>
         ))}
       </div>
@@ -272,7 +277,7 @@ function FolderArea({ folders, counts, compact, onOpenFolder, drop, onFolderCont
   );
 }
 
-function PhotoGrid({ root, photos, generation, usage, compact, onDragStart, onDragEnd, dragging, shown, reviewed, moving, initialScrollTop, onScrollChange,
+function PhotoGrid({ root, photos, generation, usage, compact, onDragStart, onDragEnd, dragging, shown, reviewed, moving, unverified, initialScrollTop, onScrollChange,
   onPhotoClick, onPhotoContextMenu, onSpaceContextMenu }: {
   root: string;
   photos: Photo[];
@@ -288,6 +293,7 @@ function PhotoGrid({ root, photos, generation, usage, compact, onDragStart, onDr
   reviewed: ReadonlySet<string>;
   /** Photos being moved, shown dimmed and busy. */
   moving: readonly string[];
+  unverified: readonly string[];
   /** Where to scroll to once, when it is first known; undefined until then. */
   initialScrollTop?: number;
   /** Reports where the grid was scrolled to, shortly after scrolling stops and when the grid goes away. */
@@ -367,6 +373,7 @@ function PhotoGrid({ root, photos, generation, usage, compact, onDragStart, onDr
               <PhotoThumbnail root={root} photo={photo} generation={generation} usage={usageForPhoto(usage, photo.path)}
                 compact={compact} onDragStart={onDragStart} onDragEnd={onDragEnd} shown={shown.includes(photo.path)}
                 reviewed={reviewed.has(photo.path)} moving={moving.includes(photo.path)}
+                unverified={isUnverified(photo.path, unverified)}
                 onClick={onPhotoClick} onContextMenu={onPhotoContextMenu} />
             </div>
           );
@@ -453,6 +460,8 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const moving = movingPhotos.length > 0;
   const [moveMessage, setMoveMessage] = useState<{ text: string; failed: boolean } | null>(null);
   const [result, setResult] = useState<(PhotoScan & { generation: number }) | null>(null);
+  const resultRef = useRef(result);
+  resultRef.current = result;
   const sortActive = sort?.active ?? false;
   const { progress, error: progressError, update: updateProgress } = useSortProgress(root, sortActive);
   // Each mode keeps its own place, in memory only; a new Library starts both at its root.
@@ -475,14 +484,21 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
     tauriPhotoPorts.scan(root)
       .then((result) => {
         if (!active) return;
+        const areas = result.unverified ?? (result.warnings.length > 0 ? [""] : []);
+        result = { ...result, unverified: areas };
+        const previous = resultRef.current;
+        if (previous && areas.length > 0) {
+          const photos = new Set(result.photos.map((photo) => photo.path));
+          const folders = new Set(result.folders);
+          result = {
+            ...scanAfterMove(result, [], previous.photos.filter((photo) => !photos.has(photo.path) && isUnverified(photo.path, areas))),
+            folders: [...result.folders, ...previous.folders.filter((folder) => !folders.has(folder) && isUnverified(folder, areas))].sort(),
+          };
+        }
         // Photos removed outside the app leave the work area.
         const scanned = new Set(result.photos.map((photo) => photo.path));
         setComparison((current) => withoutPhotos(current, current.shown.filter((path) => !scanned.has(path))));
         setResult({ ...result, generation: scan });
-        // A warning may mean a Photo was omitted, so its saved mark must remain available to reset.
-        if (result.warnings.length === 0) {
-          updateProgress((current) => progressAfterRescan(current, [...scanned], result.folders), { ifLoaded: true });
-        }
         const fit = ({ history }: FolderPlaces[PhotoPaneMode]) => {
           const { history: next, fellBackFrom } = historyAfterRescan(history, result.folders);
           return {
@@ -505,6 +521,12 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
     if (result) onPhotosChange?.(result.photos);
   }, [result, onPhotosChange]);
   const progressLoaded = progress !== null;
+  useEffect(() => {
+    if (!result || !progressLoaded) return;
+    updateProgress((current) => progressAfterRescan(
+      current, result.photos.map((photo) => photo.path), result.folders, result.unverified,
+    ), { ifLoaded: true });
+  }, [result, progressLoaded, updateProgress]);
   const previouslyShown = useRef<{ root: string; photos: readonly string[] }>({ root, photos: [] });
   useEffect(() => {
     if (!progressLoaded || !sortActive || !result) return;
@@ -517,14 +539,18 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const { history, notice } = places[mode];
   const folder = result ? currentFolder(history) : "";
   const contentIndex = usePhotoIdentities(root, result?.photos ?? null, album);
-  const usage = useMemo(() => contentPhotoUsage(album, contentIndex.identities), [album, contentIndex.identities]);
-  useEffect(() => { onIdentitiesChange?.(contentIndex.identities); }, [contentIndex.identities, onIdentitiesChange]);
-  const pendingIdentities = [...contentIndex.identities.values()].filter((identity) => identity.status === "pending").length;
+  const identities = useMemo(() => new Map([...contentIndex.identities].map(([path, identity]): [string, PhotoIdentity] =>
+    identity.status === "missing" && isUnverified(path, result?.unverified ?? [])
+      ? [path, { path, status: "error", message: "Could not verify this Photo." }]
+      : [path, identity])), [contentIndex.identities, result?.unverified]);
+  const usage = useMemo(() => contentPhotoUsage(album, identities), [album, identities]);
+  useEffect(() => { onIdentitiesChange?.(identities); }, [identities, onIdentitiesChange]);
+  const pendingIdentities = [...identities.values()].filter((identity) => identity.status === "pending").length;
   useEffect(() => {
     onContentIndexStatsChange?.(pendingIdentities === 0 ? contentIndex.stats : null);
   }, [pendingIdentities, contentIndex.stats, onContentIndexStatsChange]);
-  const identityErrors = [...contentIndex.identities.values()].filter((identity) => identity.status === "error");
-  const unknownMissing = [...contentIndex.identities.values()].filter((identity) => identity.status === "missing" && !identity.hash);
+  const identityErrors = [...identities.values()].filter((identity) => identity.status === "error");
+  const unknownMissing = [...identities.values()].filter((identity) => identity.status === "missing" && !identity.hash);
   const photos = result?.photos.filter((photo) => parentFolder(photo.path) === folder
     && (!unusedOnly || (usage.get(photo.path)?.status === "ready" && usage.get(photo.path)?.count === 0))) ?? [];
   const folders = result?.folders.filter((path) => parentFolder(path) === folder) ?? [];
@@ -911,7 +937,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
         </div>
       )}
       <div className="photo-browser-body">
-        {folders.length > 0 && <FolderArea key={`${root}:${folder}`} folders={folders} counts={folderCounts} compact={compact} onOpenFolder={openFolder} drop={drop}
+        {folders.length > 0 && <FolderArea key={`${root}:${folder}`} folders={folders} counts={folderCounts} unverified={result?.unverified ?? []} compact={compact} onOpenFolder={openFolder} drop={drop}
           onFolderContextMenu={openFolderMenu("folder")} onSpaceContextMenu={spaceContextMenu} edgeScroll={edgeScroll} />}
         <div className="photo-browser-photos">
           {notice && <p className="photo-empty" role="status">{notice}</p>}
@@ -950,6 +976,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
             photos={photos} usage={usage} compact={compact}
             onDragStart={startDrag("grid")} onDragEnd={endDrag} dragging={dragged !== null}
             shown={sortActive ? comparison.shown : []} moving={movingPhotos}
+            unverified={result.unverified ?? []}
             reviewed={sortActive && progress ? progress.reviewed : NO_PHOTOS}
             initialScrollTop={sortActive && progress ? progress.positions.get(folder)?.scrollTop ?? 0 : undefined}
             onScrollChange={sortActive ? (scrollTop) => updateProgress((current) => rememberScroll(current, folder, scrollTop)) : undefined}
@@ -958,6 +985,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
         </div>
       </div>
       {sort?.host && createPortal(<SortView root={root} photos={shownPhotos} selected={comparison.selected} usage={usage} leaving={movingPhotos}
+        unverified={shownPhotos.filter((photo) => isUnverified(photo.path, result?.unverified ?? [])).map((photo) => photo.path)}
         zoom={sort.zoom ?? 1} onZoomChange={sort.onZoomChange}
         onToggleSelected={(path) => setComparison((current) => toggleSelected(current, path))}
         onContextMenu={openMenu("comparison")} onDragStart={startDrag("comparison")} onDragEnd={endDrag} />, sort.host)}

@@ -1,4 +1,5 @@
 import { parentFolder, renamedPath, type FolderRename, type PhotoCopy, type PhotoMove } from "./sorting";
+import { isUnverified } from "./photos";
 
 /** Where the user was in a Folder in Sort mode. */
 export interface FolderPosition {
@@ -87,12 +88,18 @@ export function progressAfterRename(progress: SortProgress, rename: FolderRename
 }
 
 /** Forgets Photos and Folders that a rescan no longer finds, such as ones changed outside the app. */
-export function progressAfterRescan(progress: SortProgress, photos: readonly string[], folders: readonly string[]): SortProgress {
+export function progressAfterRescan(progress: SortProgress, photos: readonly string[], folders: readonly string[], unverified: readonly string[] = []): SortProgress {
   const scannedPhotos = new Set(photos);
   const scannedFolders = new Set(["", ...folders]);
-  const reviewed = [...progress.reviewed].filter((photo) => scannedPhotos.has(photo));
-  const positions = [...progress.positions].filter(([folder]) => scannedFolders.has(folder));
-  if (reviewed.length === progress.reviewed.size && positions.length === progress.positions.size) return progress;
+  const reviewed = [...progress.reviewed].filter((photo) => scannedPhotos.has(photo) || isUnverified(photo, unverified));
+  const positions = [...progress.positions].filter(([folder]) => scannedFolders.has(folder) || isUnverified(folder, unverified))
+    .map(([folder, position]): [string, FolderPosition] => [
+      folder,
+      position.shown !== null && !scannedPhotos.has(position.shown) && !isUnverified(position.shown, unverified)
+        ? { ...position, shown: null } : position,
+    ]);
+  if (reviewed.length === progress.reviewed.size && positions.length === progress.positions.size
+    && positions.every(([folder, position]) => progress.positions.get(folder) === position)) return progress;
   return { reviewed: new Set(reviewed), positions: new Map(positions) };
 }
 
