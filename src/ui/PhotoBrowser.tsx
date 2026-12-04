@@ -461,7 +461,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const [movingPhotos, setMovingPhotos] = useState<readonly string[]>([]);
   const moving = movingPhotos.length > 0;
   const [moveMessage, setMoveMessage] = useState<{ text: string; failed: boolean } | null>(null);
-  const [result, setResult] = useState<(PhotoScan & { generation: number; partial?: boolean }) | null>(null);
+  const [result, setResult] = useState<(PhotoScan & { generation: number; partial?: boolean; openingScan?: boolean }) | null>(null);
   const resultRef = useRef(result);
   resultRef.current = result;
   const sortActive = sort?.active ?? false;
@@ -500,7 +500,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
       if (resultRef.current) return;
       const parts = event.folder.split("/");
       const folders = event.folder ? parts.map((_, index) => parts.slice(0, index + 1).join("/")) : [];
-      setResult({ photos: event.photos, folders, warnings: [], unverified: [], generation: scan, partial: true });
+      setResult({ photos: event.photos, folders, warnings: [], unverified: [], generation: scan, partial: true, openingScan: true });
       if (event.folder) setPlaces(mapPlaces(START_PLACES, ({ history }) => ({
         history: visitFolder(history, event.folder), notice: null,
       })));
@@ -522,7 +522,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
         // Photos removed outside the app leave the work area.
         const scanned = new Set(result.photos.map((photo) => photo.path));
         setComparison((current) => withoutPhotos(current, current.shown.filter((path) => !scanned.has(path))));
-        setResult({ ...result, generation: scan });
+        setResult({ ...result, generation: scan, openingScan: previous?.openingScan && previous.generation === scan });
         const fit = ({ history }: FolderPlaces[PhotoPaneMode]) => {
           const { history: next, fellBackFrom } = historyAfterRescan(history, result.folders);
           return {
@@ -564,7 +564,8 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const openingBusy = opening && loading;
   const waitingForProgress = sortActive && !progress && !progressError;
   const folder = result ? currentFolder(history) : "";
-  const contentIndex = usePhotoIdentities(root, result?.photos ?? null, album);
+  const contentIndex = usePhotoIdentities(root, result?.photos ?? null, album,
+    result?.openingScan ? result.generation : null);
   const identities = useMemo(() => new Map([...contentIndex.identities].map(([path, identity]): [string, PhotoIdentity] =>
     identity.status === "missing" && isUnverified(path, result?.unverified ?? [])
       ? [path, { path, status: "error", message: "Could not verify this Photo." }]

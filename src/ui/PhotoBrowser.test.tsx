@@ -218,6 +218,69 @@ it("preserves unseen progress and supports reviewing and Comparison during the o
   }
 });
 
+it("keeps the Unused grid stable while newly discovered Photos are indexed", async () => {
+  let emit: ((event: OpeningScanEvent) => void) | undefined;
+  let finish!: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+  let finishIndex!: (result: ContentIndexBatch) => void;
+  let pendingPaths: string[] = [];
+  let batches = 0;
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, onEvent) => {
+    emit = onEvent;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  vi.mocked(tauriPhotoPorts.index).mockImplementation(async (_root, paths) => {
+    if (++batches > 1) return new Promise((resolve) => { pendingPaths = paths; finishIndex = resolve; });
+    return { identities: paths.map((path) => ({ path, status: "ready", hash: path })),
+      hashedFiles: 0, hashedBytes: 0, cacheHits: paths.length, elapsedMs: 0 };
+  });
+  vi.mocked(invoke).mockResolvedValue("data:image/png;base64,dGVzdA==");
+  const placed = { ...photo(2), path: "placed/existing.jpg" };
+  const album = placePhoto(addPhotoSlot(createAlbum({ name: "Test" }), "page-1"), "page-1", "slot-1", placed);
+  render(<PhotoBrowser root="D:\\Photos" album={album} />);
+  await waitFor(() => expect(emit).toBeDefined());
+  act(() => emit!({ kind: "initial", folder: "", photos: [photo(0)] }));
+  fireEvent.click(screen.getByRole("switch", { name: "All" }));
+  await screen.findByText(photo(0).path);
+  const descendant = { ...photo(1), path: "child/a.jpg" };
+  act(() => finish({ photos: [photo(0), descendant, placed], folders: ["child", "placed"], warnings: [], unverified: [] }));
+  await waitFor(() => expect(finishIndex).toBeDefined());
+  expect(screen.getByText(photo(0).path)).toBeTruthy();
+  act(() => finishIndex({ identities: pendingPaths.map((path) => ({ path, status: "ready", hash: path })),
+    hashedFiles: 0, hashedBytes: 0, cacheHits: pendingPaths.length, elapsedMs: 0 }));
+  fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+  const changed = { ...photo(0), revision: "changed" };
+  act(() => finish({ photos: [changed, descendant, placed], folders: ["child", "placed"], warnings: [], unverified: [] }));
+  await waitFor(() => expect(batches).toBe(3));
+  expect(screen.queryByText(photo(0).path)).toBeNull();
+});
+
+it("rechecks a formerly missing Placement when the opening scan discovers it", async () => {
+  let emit: ((event: OpeningScanEvent) => void) | undefined;
+  let finish!: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+  let batches = 0;
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, onEvent) => {
+    emit = onEvent;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  const placed = { ...photo(1), path: "child/a.jpg" };
+  vi.mocked(tauriPhotoPorts.index).mockImplementation(async (_root, paths) => {
+    if (++batches > 1) return new Promise(() => {});
+    return { identities: paths.map((path) => path === placed.path
+      ? { path, status: "missing", hash: null } : { path, status: "ready", hash: path }),
+    hashedFiles: 0, hashedBytes: 0, cacheHits: 0, elapsedMs: 0 };
+  });
+  vi.mocked(invoke).mockResolvedValue("data:image/png;base64,dGVzdA==");
+  const album = placePhoto(addPhotoSlot(createAlbum({ name: "Test" }), "page-1"), "page-1", "slot-1", placed);
+  render(<PhotoBrowser root="D:\\Photos" album={album} />);
+  await waitFor(() => expect(emit).toBeDefined());
+  act(() => emit!({ kind: "initial", folder: "", photos: [photo(0)] }));
+  await screen.findByText(/Missing Photo\(s\) have no known content identity/);
+  act(() => finish({ photos: [photo(0), placed], folders: ["child"], warnings: [], unverified: [] }));
+  await waitFor(() => expect(batches).toBe(2));
+  expect(screen.queryByText(/Missing Photo\(s\) have no known content identity/)).toBeNull();
+  expect(screen.getByText(/Checking Photo Usage/)).toBeTruthy();
+});
+
 it("restores the initial scroll position once and keeps later scrolling when the scan finishes", async () => {
   let emit: ((event: OpeningScanEvent) => void) | undefined;
   let finish!: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;

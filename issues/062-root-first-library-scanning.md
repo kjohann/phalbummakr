@@ -1,6 +1,6 @@
 # 062 - Stable root-first Library loading and live scan feedback
 
-Status: doing · Type: feature · Depends on: 003, 037, 048
+Status: done · Type: feature · Depends on: 003, 037, 048
 
 ## What
 
@@ -102,9 +102,15 @@ Preserve the Reviewed Photo and remembered-position behaviour from
   improvement.
 - On a warm native-app reopen, the root grid was visible by 3.745 s from
   launch while descendant scanning continued. Thumbnails were still loading at
-  that observation and appeared later; their preparation was not timed
-  separately. Live root and descendant counters updated before completion, and
-  selecting another Album Page worked during root preparation.
+  that observation and appeared later. Live root and descendant counters
+  updated before completion, and selecting another Album Page worked during
+  root preparation.
+- Separate later warm passes measured discovery at 0.004 s and 0.009 s, and
+  metadata preparation at 11.518 s and 11.114 s. These passes are not additive
+  to the scan timings. Preparing the first four sorted root thumbnails
+  sequentially in a separate empty temporary cache took 0.742 s, and rereading
+  them from that cache took 0.026 s. This is not an end-to-end UI measurement;
+  concurrent work and OS cache state can affect all timings.
 - Opening the Album document already happens independently of Library
   scanning. The blocking Photo-list wait is the one-shot scan contract:
   [photos.rs](../src-tauri/src/photos.rs) walks the whole Library, reads Photo
@@ -142,13 +148,17 @@ Preserve the Reviewed Photo and remembered-position behaviour from
 
 ## Verification
 
-- The full frontend suite passed (589 tests before the last two focused
-  assertions were added); the focused additions passed separately. The Rust
-  suite passed (65 tests; one existing environment-dependent benchmark
-  ignored). Typecheck, lint and the production frontend build passed.
+- The full frontend suite passed (592 tests). The Rust suite passed (65 tests;
+  one existing environment-dependent benchmark ignored). Typecheck, lint and
+  the production frontend build passed. `cargo fmt --check` also reports
+  pre-existing formatting differences in unrelated Rust files.
 - Native USB checks exercised live activity, the early grid and Album Page
   navigation. Focused scanner and PhotoBrowser tests cover ordering, fallback,
   Reviewed and Comparison actions, scroll restoration, Retry and cancellation.
+- Review found that the Unused filter could temporarily empty at scan
+  completion. Identity results from the same opening scan are now retained for
+  unchanged Photos while newly discovered Photos are indexed; manual rescans
+  still recheck identities.
 
 ## Earlier considerations and inbox
 
@@ -160,3 +170,10 @@ Preserve the Reviewed Photo and remembered-position behaviour from
   outside this opening-scan change.
 - No inbox notes were resolved; the invalid PNG feedback concerns the files'
   format, not progressive scanning.
+
+## Code review
+
+Reviewed against `d69120c`. The Standards review reported no findings. The
+Spec review identified the Unused-grid instability and missing separate
+preparation timings; both were addressed and verified. No non-blocking review
+findings remain.
