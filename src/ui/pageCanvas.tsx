@@ -161,18 +161,19 @@ const resizeHandles: { handle: ResizeHandle; label: string; left: string; top: s
 export function SlotResizeHandles({ slot, name, onMouseDown }: {
   slot: Slot; name: string; onMouseDown: (event: ReactMouseEvent, handle: ResizeHandle) => void;
 }) {
-  const sidewaysText = slot.type === "text" && (slot.rotation === 90 || slot.rotation === 270);
-  const primary = slot.type === "photo" ? "se" : sidewaysText ? "s" : "e";
+  const fittedText = slot.type === "text" && slot.style.direction !== "vertical";
+  const sidewaysText = fittedText && (slot.rotation === 90 || slot.rotation === 270);
+  const primary = !fittedText ? "se" : sidewaysText ? "s" : "e";
   return resizeHandles.map(({ handle, label, left, top, cursor }) => {
     const edges = slotResizeEdges(slot, handle);
     if (edges.x === 0 && edges.y === 0) return null;
     const corner = handle.length === 2;
     return (
       <span key={handle}
-        className={`slot-resize-handle${corner ? " slot-resize-handle--corner" : ""}${slot.type === "text" ? sidewaysText ? " slot-resize-handle--text-sideways" : " slot-resize-handle--text" : ""}`}
+        className={`slot-resize-handle${corner ? " slot-resize-handle--corner" : ""}${fittedText ? sidewaysText ? " slot-resize-handle--text-sideways" : " slot-resize-handle--text" : ""}`}
         role="button" aria-label={handle === primary ? `Resize ${name}` : `Resize ${name} from ${label}`}
         title={`Resize ${name} from ${label}`}
-        style={{ left, top, cursor: slot.type === "text" ? sidewaysText ? "ns-resize" : "ew-resize" : cursor }}
+        style={{ left, top, cursor: fittedText ? sidewaysText ? "ns-resize" : "ew-resize" : cursor }}
         onMouseDown={(event) => onMouseDown(event, handle)} />
     );
   });
@@ -225,13 +226,22 @@ export function TextContent({ slot, id, rect, scale, format, hidden, showPlaceho
   const placeholder = !slot.text && showPlaceholder;
   useEffect(() => { onOverflow(id, layout.tooWide); }, [id, layout.tooWide, onOverflow]);
   const textScale = scale / POINTS_PER_MM;
+  const vertical = slot.style.direction === "vertical";
+  const shownLayout = vertical && placeholder ? measureTextSlot(slot, format, true) : layout;
+  const { graphemes, columnWidth } = shownLayout;
+  const columnX = slot.style.align === "left" ? 0 : slot.style.align === "center"
+    ? (layout.width - columnWidth) / 2 : layout.width - columnWidth;
   return (
     <Group x={rect.x} y={rect.y} scaleX={textScale} scaleY={textScale}
       clipX={0} clipY={0} clipWidth={layout.width} clipHeight={rect.height / textScale}>
-      <Text width={layout.width} text={placeholder ? slot.placeholder : slot.text}
+      {vertical ? graphemes.map((grapheme, index) => <Text key={index} x={columnX} y={index * slot.style.fontSize * TEXT_LINE_HEIGHT}
+        width={columnWidth} text={/^\s+$/u.test(grapheme) ? "" : grapheme}
+        fontFamily={slot.style.fontFamily} fontSize={slot.style.fontSize} fontStyle={textFontStyle(slot.style)}
+        fill={slot.style.color} align="center" lineHeight={TEXT_LINE_HEIGHT} opacity={hidden ? 0 : placeholder ? 0.4 : 1} />)
+        : <Text width={layout.width} text={placeholder ? slot.placeholder : slot.text}
         fontFamily={slot.style.fontFamily} fontSize={slot.style.fontSize} fontStyle={textFontStyle(slot.style)}
         textDecoration={slot.style.underline ? "underline" : ""}
-        fill={slot.style.color} align={slot.style.align} lineHeight={TEXT_LINE_HEIGHT} opacity={hidden ? 0 : placeholder ? 0.4 : 1} />
+        fill={slot.style.color} align={slot.style.align} lineHeight={TEXT_LINE_HEIGHT} opacity={hidden ? 0 : placeholder ? 0.4 : 1} />}
     </Group>
   );
 }

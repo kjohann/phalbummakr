@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { createAlbum, deserializeAlbum, duplicatePage, serializeAlbum } from "./album";
-import { addPhotoSlot, addTextSlot, deleteSlot, moveSlot, placePhoto, resizeSlot, setSlotPlaceholder, setSlotText, setTextStyle } from "./slots";
+import { addPhotoSlot, addTextSlot, deleteSlot, duplicateSlot, moveSlot, pasteSlot, placePhoto, resizeSlot, setSlotPlaceholder, setSlotText, setTextStyle } from "./slots";
 
 it("adds, edits, moves, resizes, saves and deletes a Text Slot", () => {
   const original = createAlbum({ name: "Test", pageCount: 2 });
@@ -66,6 +66,34 @@ it("defaults legacy Text Slot underline to off and persists explicit underline",
   if (slot.type !== "text") throw new Error("Expected a Text Slot");
   const underlined = setTextStyle(loaded, "page-1", "slot-1", { ...slot.style, underline: true });
   expect(deserializeAlbum(serializeAlbum(underlined)).pages[0].slots[0]).toMatchObject({ style: { underline: true } });
+});
+
+it("preserves Text direction and text when saving an Album, while older Albums remain horizontal", () => {
+  let album = addTextSlot(createAlbum({ name: "Test", pageCount: 2 }), "page-1");
+  const slot = album.pages[0].slots[0];
+  if (slot.type !== "text") throw new Error("Expected a Text Slot");
+  expect(slot.style.direction).toBe("horizontal");
+  album = setSlotText(album, "page-1", slot.id, "2026!\nFamily");
+  album = setTextStyle(album, "page-1", slot.id, { ...slot.style, direction: "vertical" });
+  const saved = deserializeAlbum(serializeAlbum(album));
+  expect(saved.pages[0].slots[0]).toMatchObject({ text: "2026!\nFamily", style: { direction: "vertical" } });
+  const legacy = JSON.parse(serializeAlbum(album));
+  delete legacy.pages[0].slots[0].style.direction;
+  expect(deserializeAlbum(JSON.stringify(legacy)).pages[0].slots[0]).toMatchObject({ style: { direction: "horizontal" } });
+  legacy.pages[0].slots[0].style.direction = "diagonal";
+  expect(() => deserializeAlbum(JSON.stringify(legacy))).toThrow(/Text Slot style/);
+});
+
+it("keeps vertical direction and original text in duplicated and pasted Text Slots", () => {
+  let album = addTextSlot(createAlbum({ name: "Test", pageCount: 2 }), "page-1");
+  const slot = album.pages[0].slots[0];
+  if (slot.type !== "text") throw new Error("Expected a Text Slot");
+  album = setTextStyle(setSlotText(album, "page-1", slot.id, "A \nB"), "page-1", slot.id,
+    { ...slot.style, direction: "vertical" });
+  album = duplicateSlot(album, "page-1", slot.id);
+  album = pasteSlot(album, "page-2", album.pages[0].slots[0]);
+  expect(album.pages[0].slots[1]).toMatchObject({ text: "A \nB", style: { direction: "vertical" } });
+  expect(album.pages[1].slots[0]).toMatchObject({ text: "A \nB", style: { direction: "vertical" } });
 });
 
 it("persists fitted Text Slot height beyond the Page and resizes only its width", () => {

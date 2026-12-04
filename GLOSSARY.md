@@ -144,6 +144,13 @@ _Avoid_: DPI, quality
 **Text Slot**:
 A Slot that shows text, such as a caption or title.
 
+**Text direction**:
+The arrangement of text within a Text Slot: horizontal or upright vertical text. It is independent of Slot rotation.
+
+**Upright vertical text**:
+Text arranged in a single column from top to bottom, with each character upright relative to the unrotated Text Slot.
+_Avoid_: Rotated text, sideways text
+
 **Placeholder text**:
 The hint an empty Text Slot shows greyed out on the canvas, "Text" by default. It is only edited in Layout mode, travels with the Slot when a Layout is applied, and is never printed.
 _Avoid_: Sample text, hint

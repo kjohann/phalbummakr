@@ -202,6 +202,16 @@ export default function TextSlotTools({ style, fonts, fontError, disabled, onSty
           ))}
         </span>
       </>}
+      <select aria-label="Text direction" title="Text direction" value={style.direction ?? "horizontal"} disabled={disabled}
+        onChange={(event) => {
+          if (event.target.value === "horizontal" || event.target.value === "vertical") {
+            onStyle({ direction: event.target.value });
+            onCommit();
+          }
+        }}>
+        <option value="horizontal">Horizontal</option>
+        <option value="vertical">Vertical</option>
+      </select>
       {children && <><span className="toolbar-divider" aria-hidden="true" />{children}</>}
       {sizeError && <span className="slot-tools-error" role="alert">{sizeError}</span>}
       {fontError && (

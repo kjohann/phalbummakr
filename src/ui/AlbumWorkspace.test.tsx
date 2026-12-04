@@ -1124,6 +1124,33 @@ it("keeps growing beyond the Page with a warning and clears it after text shrink
   expect(screen.queryByText("Text extends beyond Page")).toBeNull();
 });
 
+it("fits vertical text once, flags later overflow, and undoes direction without changing the text", async () => {
+  const { ports, files } = disk();
+  render(<AlbumWorkspace root={"D:\\Photos"} ports={ports} fontPorts={{ list: async () => ["Arial"] }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Album Existing" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add Text Slot" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit Page 1 Text Slot 1" }), { target: { value: "A\nB" } });
+  fireEvent.change(screen.getByLabelText("Text direction"), { target: { value: "vertical" } });
+  const slot = screen.getByRole("button", { name: "Page 1 Text Slot 1" });
+  expect(parseFloat(slot.style.height)).toBeCloseTo(5 * 18 * 1.2 / (72 / 25.4) * 2);
+  const editor = screen.getByRole("textbox", { name: "Edit Page 1 Text Slot 1" });
+  expect((editor as HTMLTextAreaElement).value).toBe("A\nB");
+  fireEvent.change(editor, { target: { value: "A\nBCDEFG" } });
+  expect(screen.getByText("Text overflows Slot")).toBeTruthy();
+  expect(parseFloat(slot.style.height)).toBeCloseTo(5 * 18 * 1.2 / (72 / 25.4) * 2);
+  fireEvent.click(screen.getByRole("button", { name: "Bar undo" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bar undo" }));
+  await waitFor(() => {
+    const saved = deserializeAlbum(files.get("Existing")!).pages[0].slots[0];
+    expect(saved).toMatchObject({ text: "A\nB", style: { direction: "horizontal" } });
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Bar redo" }));
+  await waitFor(() => {
+    const saved = deserializeAlbum(files.get("Existing")!).pages[0].slots[0];
+    expect(saved).toMatchObject({ text: "A\nB", style: { direction: "vertical" } });
+  });
+});
+
 it("reflows text when its width or point size changes and retains that layout after reopening", async () => {
   const { ports, files } = disk();
   render(<AlbumWorkspace root={"D:\\Photos"} ports={ports} fontPorts={{ list: async () => ["Arial"] }} />);

@@ -106,6 +106,7 @@ Each issue is a thin vertical slice that leaves the app runnable.
 | 061 | [Start with Copy as the default Photo drag action](061-copy-as-default-photo-drag-action.md) | 043 | done |
 | 062 | [Stable root-first Library loading and live scan feedback](062-root-first-library-scanning.md) | 003, 037, 048 | done |
 | 063 | [Resize the Folder area vertically](063-resizable-folder-area.md) | 020, 033 | done |
+| 064 | [Upright vertical text](064-upright-vertical-text.md) | 009, 010, 011, 012, 014, 030, 050 | doing |
 
 Work order for the layout rework: 016, 017, 018, 019, 020, then 011.
 

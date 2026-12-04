@@ -1,9 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { createAlbum } from "./album";
 import { applyGridToPage, applyLayout, createGridLayout, deleteLayout, duplicateLayout, newLayout, planPageGrid, predefinedLayoutLibrary, readLayoutLibrary, saveLayoutFromPage, serializeLayoutLibrary, setLayoutSlots, type Layout, type LayoutSlot } from "./layouts";
-import { addPhotoSlot, addTextSlot, moveSlot, placePhoto, rotateSlot, setSlotText, type SlotRotation, type TextSlot } from "./slots";
+import { addPhotoSlot, addTextSlot, moveSlot, placePhoto, rotateSlot, setSlotText, setTextStyle, type SlotRotation, type TextSlot } from "./slots";
 
 const format = createAlbum({ name: "Summer" }).pageFormat;
+
+it("saves and applies a Layout's vertical Text direction without copying Page text", () => {
+  let album = addTextSlot(createAlbum({ name: "Summer" }), "page-1");
+  const slot = album.pages[0].slots[0];
+  if (slot.type !== "text") throw new Error("Expected a Text Slot");
+  album = setTextStyle(setSlotText(album, "page-1", slot.id, "First\nPage"), "page-1", slot.id,
+    { ...slot.style, direction: "vertical" });
+  const saved = saveLayoutFromPage({ schemaVersion: 2, layouts: [] }, album, "page-1");
+  const library = readLayoutLibrary(serializeLayoutLibrary(saved.library), format);
+  expect(library.layouts[0].slots[0]).toMatchObject({ text: "", style: { direction: "vertical" } });
+  const applied = applyLayout(album, "page-1", library.layouts[0]).album;
+  expect(applied.pages[0].slots[0]).toMatchObject({ text: "First\nPage", style: { direction: "vertical" } });
+});
 
 function slotCounts(slots: { type: string }[]) {
   return `${slots.filter((slot) => slot.type === "photo").length}P${slots.filter((slot) => slot.type === "text").length}T`;

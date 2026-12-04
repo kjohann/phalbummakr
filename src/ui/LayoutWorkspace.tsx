@@ -16,6 +16,7 @@ import { useSlotShortcuts } from "./slotShortcuts";
 import { tauriFontPorts, type FontPorts } from "./tauriFontPorts";
 import { fitTextSlots } from "./textLayout";
 import TextSlotTools from "./TextSlotTools";
+import VerticalTextEditor from "./VerticalTextEditor";
 import type { LayoutLibraryState } from "./useLayoutLibrary";
 import { useSlotNudging } from "./useSlotNudging";
 
@@ -413,7 +414,7 @@ export default function LayoutWorkspace({ format, layouts, fontPorts = tauriFont
                         offsetX={local.width / 2} offsetY={local.height / 2} rotation={slot.rotation ?? 0}>
                         {slot.type === "text"
                           ? <TextContent slot={slot} id={slot.id} rect={local} scale={scale} format={format}
-                            hidden={editingPlaceholder === slot.id} showPlaceholder onOverflow={ignoreOverflow} />
+                            hidden={editingPlaceholder === slot.id && slot.style.direction !== "vertical"} showPlaceholder onOverflow={ignoreOverflow} />
                           : <Rect {...local} fill="#e8ebe6" stroke="#9aa49c" strokeWidth={1} dash={[4, 3]} />}
                       </Group>
                     );
@@ -467,7 +468,19 @@ export default function LayoutWorkspace({ format, layouts, fontPorts = tauriFont
                     deleteSlotAt(slot.id);
                   }
                 }}>
-                {slot.type === "text" && editingPlaceholder === slot.id && (
+                {slot.type === "text" && editingPlaceholder === slot.id && (slot.style.direction === "vertical" ? (
+                  <VerticalTextEditor slot={slot} value={slot.placeholder} label={`Edit the placeholder of ${name}`} format={format} scale={scale}
+                    width={slot.rotation === 90 || slot.rotation === 270 ? slot.height * trimHeight : slot.width * trimWidth}
+                    height={slot.rotation === 90 || slot.rotation === 270 ? slot.width * trimWidth : slot.height * trimHeight}
+                    disabled={disabled} onFocus={endChangeGroup} onBlur={endChangeGroup}
+                    onKeyDown={(event) => {
+                      if (toggleTextShortcut(event, slot)) return;
+                      if (historyShortcut(event)) return;
+                      event.stopPropagation();
+                      if (event.key === "Escape") setEditingPlaceholder(null);
+                    }}
+                    onChange={(placeholder) => changeLayout((current) => setSlotPlaceholder(current, LAYOUT_PAGE, slot.id, placeholder), `placeholder:${slot.id}`)} />
+                ) : (
                   <textarea className="slot-text-editor" aria-label={`Edit the placeholder of ${name}`} autoFocus
                     value={slot.placeholder} disabled={disabled}
                     style={{
@@ -498,7 +511,7 @@ export default function LayoutWorkspace({ format, layouts, fontPorts = tauriFont
                       const placeholder = event.target.value;
                       changeLayout((current) => setSlotPlaceholder(current, LAYOUT_PAGE, slot.id, placeholder), `placeholder:${slot.id}`);
                     }} />
-                )}
+                ))}
                 {!disabled && (
                   <SlotResizeHandles slot={slot} name={name}
                     onMouseDown={(event, handle) => startSlotDrag(event, slot.id, "resize", handle)} />

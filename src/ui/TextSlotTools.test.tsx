@@ -59,6 +59,15 @@ function Harness({ onStyle }: { onStyle: (style: Partial<TextStyle>) => void }) 
 
 const tools = () => within(screen.getByRole("group", { name: "Text Slot tools" }));
 
+it("offers Text direction alongside alignment", () => {
+  const onStyle = vi.fn();
+  render(<Harness onStyle={onStyle} />);
+  const direction = tools().getByRole("combobox", { name: "Text direction" }) as HTMLSelectElement;
+  expect(direction.value).toBe("horizontal");
+  fireEvent.change(direction, { target: { value: "vertical" } });
+  expect(onStyle).toHaveBeenLastCalledWith({ direction: "vertical" });
+});
+
 it("folds the formatting and alignment buttons into dropdowns before commands move into ⋯, and unfolds when there is room", () => {
   const onStyle = vi.fn();
   barWidth = 700;

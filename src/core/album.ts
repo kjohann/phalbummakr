@@ -245,6 +245,7 @@ export function deserializeAlbum(json: string): Album {
       if (slot.placement) slot.placement.fit ??= false;
       if (slot.type === "text") {
         slot.style.underline ??= false;
+        slot.style.direction ??= "horizontal";
         slot.placeholder ??= DEFAULT_PLACEHOLDER;
       }
     }

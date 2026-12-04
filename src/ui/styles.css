@@ -1873,6 +1873,32 @@ button.sort-photo--selected:hover {
   overflow-wrap: break-word;
 }
 
+.vertical-text-editor {
+  position: absolute;
+  overflow: hidden;
+  cursor: text;
+}
+
+.vertical-text-input {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.vertical-text-selection,
+.vertical-text-caret {
+  position: absolute;
+  pointer-events: none;
+}
+
+.vertical-text-selection {
+  background: rgba(50, 120, 220, 0.3);
+}
+
+.vertical-text-caret {
+  height: 1px;
+  background: #111;
+}
+
 .slot-move-handle,
 .slot-overflow-warning {
   position: absolute;

@@ -5,6 +5,10 @@ export function textFontStyle(style: TextStyle): string {
   return `${style.italic ? "italic " : ""}${style.bold ? "bold" : "normal"}`;
 }
 
+export function textGraphemes(text: string): string[] {
+  return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), ({ segment }) => segment);
+}
+
 /** Measures the Slot's text; Layouts, whose Text Slots only show placeholders, measure the placeholder instead. */
 export function measureTextSlot(slot: TextSlot, format: PageFormat, measurePlaceholder = false) {
   const shown = slot.text || (measurePlaceholder ? slot.placeholder : "");
@@ -18,13 +22,20 @@ export function measureTextSlot(slot: TextSlot, format: PageFormat, measurePlace
     lineHeight: TEXT_LINE_HEIGHT,
   });
   try {
-    const graphemes = new Set([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(shown)]
-      .map(({ segment }) => segment).filter((segment) => segment !== "\n" && segment !== "\r\n"));
+    const graphemes = textGraphemes(shown);
+    const visible = graphemes.filter((segment) => !/^\s+$/u.test(segment));
+    const columnWidth = visible.reduce((width, segment) => Math.max(width, text.measureSize(segment).width), slot.style.fontSize);
+    const heightPoints = (sideways ? slot.width * widthMm : slot.height * heightMm) * POINTS_PER_MM;
     return {
       width,
       height: Math.max(slot.style.fontSize * TEXT_LINE_HEIGHT, text.height())
         / ((sideways ? widthMm : heightMm) * POINTS_PER_MM),
-      tooWide: [...graphemes].some((segment) => text.measureSize(segment).width > width + 0.01),
+      columnWidth,
+      graphemes,
+      tooWide: slot.style.direction === "vertical"
+        ? graphemes.length > 0 && (columnWidth > width + 0.01 || graphemes.length * slot.style.fontSize * TEXT_LINE_HEIGHT > heightPoints + 0.01)
+        : graphemes.filter((segment) => segment !== "\n" && segment !== "\r\n")
+          .some((segment) => text.measureSize(segment).width > width + 0.01),
     };
   } finally {
     text.destroy();
@@ -44,6 +55,18 @@ export function fitTextSlots(album: Album, previous?: Album, measurePlaceholders
       const old = oldSlots.get(slot.id);
       const sideways = slot.rotation === 90 || slot.rotation === 270;
       const { widthMm, heightMm } = pageDimensions(album.pageFormat);
+      if (slot.style.direction === "vertical") {
+        if (old?.type !== "text" || old.style.direction === "vertical") return slot;
+        const shown = slot.text || (measurePlaceholders ? slot.placeholder : "");
+        const dimensionMm = sideways ? widthMm : heightMm;
+        const fitted = Math.max(5, textGraphemes(shown).length) * slot.style.fontSize * TEXT_LINE_HEIGHT / POINTS_PER_MM / dimensionMm;
+        const height = Math.max(sideways ? slot.width : slot.height, fitted);
+        if (height === (sideways ? slot.width : slot.height)) return slot;
+        changed = true;
+        pageChanged = true;
+        if (sideways) return { ...slot, width: height, x: slot.rotation === 90 ? slot.x + slot.width - height : slot.x };
+        return { ...slot, height, y: slot.rotation === 180 ? slot.y + slot.height - height : slot.y };
+      }
       const width = sideways ? slot.height * heightMm : slot.width * widthMm;
       const oldWidth = old?.type === "text"
         ? (old.rotation === 90 || old.rotation === 270 ? old.height * heightMm : old.width * widthMm) : null;

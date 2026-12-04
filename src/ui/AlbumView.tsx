@@ -16,6 +16,7 @@ import { applySlotDrag, formatMargins, LayerPage, PhotoImage, SlotFrame, SlotRes
 import type { FontPorts } from "./tauriFontPorts";
 import { fitTextSlots } from "./textLayout";
 import TextSlotTools from "./TextSlotTools";
+import VerticalTextEditor from "./VerticalTextEditor";
 import { PhotoSlotTools, SlotActions } from "./SlotTools";
 import { createRequestQueue } from "./requestQueue";
 import { keyboardTaken, useSlotShortcuts } from "./slotShortcuts";
@@ -881,7 +882,7 @@ export default function AlbumView({ album: savedAlbum, onChange, history, disabl
                       <SlotFrame key={slotId} slot={slot} rect={rect}>
                         {(localRect) => slot.type === "text" ? (
                           <TextContent slot={slot} id={slotId} rect={localRect} scale={scale} format={album.pageFormat}
-                            hidden={editingText === slotId} showPlaceholder onOverflow={reportTextOverflow} />
+                            hidden={editingText === slotId && slot.style.direction !== "vertical"} showPlaceholder onOverflow={reportTextOverflow} />
                         ) : slot.placement ? (
                           <PlacementImage {...localRect} crop={placementDisplayCrop(slot.placement)} fit={slot.placement.fit}
                             root={root} path={slot.placement.photoPath} photoPorts={photoPorts}
@@ -1129,7 +1130,24 @@ export default function AlbumView({ album: savedAlbum, onChange, history, disabl
               {resolutionWarning && (
                 <span className="slot-resolution-warning" role="img" aria-label={resolutionWarning} title={resolutionWarning}>!</span>
               )}
-              {slot.type === "text" && editingText === targetId && (
+              {slot.type === "text" && editingText === targetId && (slot.style.direction === "vertical" ? (
+                <VerticalTextEditor slot={slot} value={slot.text} label={`Edit ${name}`} format={album.pageFormat} scale={scale}
+                  width={slot.rotation === 90 || slot.rotation === 270 ? rect.height : rect.width}
+                  height={slot.rotation === 90 || slot.rotation === 270 ? rect.width : rect.height}
+                  disabled={textDisabled} editorRef={selectedTextEditor}
+                  onFocus={() => { returnToTextEditor.current = false; history.endGroup(); }}
+                  onBlur={(event) => {
+                    history.endGroup();
+                    returnToTextEditor.current = event.relatedTarget instanceof Node && toolsHost?.contains(event.relatedTarget) === true;
+                  }}
+                  onKeyDown={(event) => {
+                    if (toggleTextShortcut(event, page.id, slot)) return;
+                    if (historyShortcut(event)) return;
+                    event.stopPropagation();
+                    if (event.key === "Escape") setEditingText(null);
+                  }}
+                  onChange={(text) => changeAlbum((current) => setSlotText(current, page.id, slot.id, text), `text:${page.id}:${slot.id}`)} />
+              ) : (
                 <textarea className="slot-text-editor" aria-label={`Edit ${name}`} autoFocus value={slot.text} disabled={textDisabled}
                   placeholder={slot.placeholder}
                   ref={selectedTextEditor}
@@ -1164,7 +1182,7 @@ export default function AlbumView({ album: savedAlbum, onChange, history, disabl
                     const text = event.target.value;
                     changeAlbum((current) => setSlotText(current, page.id, slot.id, text), `text:${page.id}:${slot.id}`);
                   }} />
-              )}
+              ))}
               {slot.type === "text" && (overflowSlots[targetId] || outsidePage) && (
                 <span className="slot-overflow-warning" role="status">{outsidePage ? "Text extends beyond Page" : "Text overflows Slot"}</span>
               )}

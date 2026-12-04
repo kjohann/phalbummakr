@@ -41,6 +41,7 @@ export interface TextStyle {
   italic: boolean;
   underline: boolean;
   align: "left" | "center" | "right";
+  direction?: "horizontal" | "vertical";
 }
 
 export const POINTS_PER_MM = 72 / 25.4;
@@ -71,10 +72,11 @@ export interface ResizeEdges {
 }
 
 export function slotResizeEdges(slot: Slot, handle: ResizeHandle): ResizeEdges {
-  const sidewaysText = slot.type === "text" && (slot.rotation === 90 || slot.rotation === 270);
+  const fittedText = slot.type === "text" && slot.style.direction !== "vertical";
+  const sidewaysText = fittedText && (slot.rotation === 90 || slot.rotation === 270);
   return {
     x: sidewaysText ? 0 : handle.includes("w") ? -1 : handle.includes("e") ? 1 : 0,
-    y: slot.type === "text" && !sidewaysText ? 0 : handle.includes("n") ? -1 : handle.includes("s") ? 1 : 0,
+    y: fittedText && !sidewaysText ? 0 : handle.includes("n") ? -1 : handle.includes("s") ? 1 : 0,
   };
 }
 
@@ -116,7 +118,7 @@ export function addTextSlot(album: Album, pageId: string, centre?: { x: number; 
     ...page,
     slots: [...page.slots, {
       id: unusedSlotId(page), type: "text", x: 0.3, y: 0.3, width: 0.4, height,
-      text: "", placeholder: DEFAULT_PLACEHOLDER, style: { fontFamily: "Arial", fontSize: 18, color: "#000000", bold: false, italic: false, underline: false, align: "left" },
+      text: "", placeholder: DEFAULT_PLACEHOLDER, style: { fontFamily: "Arial", fontSize: 18, color: "#000000", bold: false, italic: false, underline: false, align: "left", direction: "horizontal" },
     }],
   })), pageId, centre);
 }
@@ -165,7 +167,7 @@ export function setSlotPlaceholder(album: Album, pageId: string, slotId: string,
 export function setTextStyle(album: Album, pageId: string, slotId: string, style: TextStyle): Album {
   return editSlot(album, pageId, slotId, (slot) => {
     if (slot.type !== "text") throw new Error("Slot is not a Text Slot.");
-    return { ...slot, style: { ...style } };
+    return { ...slot, style: { ...style, direction: style.direction ?? "horizontal" } };
   });
 }
 
@@ -525,13 +527,13 @@ export function validateSlots(slots: unknown): asserts slots is Slot[] {
 }
 
 function validateTextStyle(style: unknown): asserts style is TextStyle {
-  if ((!exactRecord(style, ["fontFamily", "fontSize", "color", "bold", "italic", "align"])
-    && !exactRecord(style, ["fontFamily", "fontSize", "color", "bold", "italic", "underline", "align"]))
+  if ((!recordWithKeys(style, ["fontFamily", "fontSize", "color", "bold", "italic", "align"], ["underline", "direction"]))
     || typeof style.fontFamily !== "string" || !style.fontFamily.trim()
     || !finite(style.fontSize) || style.fontSize <= 0
     || typeof style.color !== "string" || !/^#[0-9a-f]{6}$/i.test(style.color)
     || typeof style.bold !== "boolean" || typeof style.italic !== "boolean"
     || ("underline" in style && typeof style.underline !== "boolean")
+    || ("direction" in style && style.direction !== "horizontal" && style.direction !== "vertical")
     || (style.align !== "left" && style.align !== "center" && style.align !== "right")) {
     throw new Error("Invalid Text Slot style.");
   }
