@@ -12,7 +12,7 @@ const native = vi.hoisted(() => ({
   enabled: false, items: [] as MenuEntry[], menus: [] as MenuEntry[],     installed: vi.fn(), update: vi.fn(), released: vi.fn(), title: vi.fn(), inactiveMounts: 0,
   handlers: new Map<string, () => void>(), generatedIds: 0,
 }));
-vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => native.enabled, invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => native.enabled, invoke: vi.fn(), Channel: class { onmessage = () => {}; } }));
 const layoutDisk = vi.hoisted(() => ({ json: null as string | null }));
 vi.mock("./tauriLayoutPorts", () => ({
   tauriLayoutPorts: {

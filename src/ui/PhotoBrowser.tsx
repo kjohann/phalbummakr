@@ -148,15 +148,15 @@ function PhotoThumbnail({ root, photo, generation, usage, compact, onDragStart, 
   );
 }
 
-function FolderTile({ path, count, uncertain, unverified, compact, onOpen, onContextMenu, drop }: {
-  path: string; count: number; uncertain: boolean; unverified: boolean; compact: boolean; onOpen: (path: string) => void; onContextMenu: PhotoClick; drop: FolderDrop;
+function FolderTile({ path, count, uncertain, unverified, disabled, compact, onOpen, onContextMenu, drop }: {
+  path: string; count: number; uncertain: boolean; unverified: boolean; disabled: boolean; compact: boolean; onOpen: (path: string) => void; onContextMenu: PhotoClick; drop: FolderDrop;
 }) {
   const name = path.split("/").pop();
   const target = drop(path);
   const countId = useId();
   const formattedCount = uncertain ? (count ? `${count.toLocaleString()}?` : "?") : count.toLocaleString();
   return (
-    <button type="button" title={path} aria-label={`Open folder ${name}`} aria-describedby={countId} onClick={() => onOpen(path)}
+    <button type="button" title={path} aria-label={`Open folder ${name}`} aria-describedby={countId} disabled={disabled} onClick={() => onOpen(path)}
       onContextMenu={(event) => { event.preventDefault(); onContextMenu(path, event); }}
       {...target} className={withClass("folder-tile", target.className)}>
       <span className="photo-preview">
@@ -164,7 +164,7 @@ function FolderTile({ path, count, uncertain, unverified, compact, onOpen, onCon
           <path d="M3 9V5h16l5 5h21v26H3V9Z" fill="currentColor" />
         </svg>
         <span id={countId} className="folder-photo-count" title="Photos in this Folder and its subfolders">
-          {formattedCount}<span className="folder-photo-count-description"> Photos in this Folder and its subfolders{uncertain && "; count may be incomplete"}</span>
+          {formattedCount}<span className="folder-photo-count-description"> Photos in this Folder and its subfolders{uncertain && "; count may be incomplete"}{unverified && "; Could not verify this Folder"}</span>
         </span>
         {unverified && <span className="photo-unverified" aria-label="Could not verify">Could not verify</span>}
         {compact && <span className="photo-name">{name}</span>}
@@ -184,10 +184,11 @@ function spaceMenu(onSpaceContextMenu: (event: ReactMouseEvent) => void) {
 }
 
 /** The current Folder's subfolders, initially at most two rows, with a draggable lower edge. */
-function FolderArea({ folders, counts, unverified, compact, onOpenFolder, drop, onFolderContextMenu, onSpaceContextMenu, edgeScroll }: {
+function FolderArea({ folders, counts, unverified, loading, compact, onOpenFolder, drop, onFolderContextMenu, onSpaceContextMenu, edgeScroll }: {
   folders: string[];
   counts: ReadonlyMap<string, number>;
   unverified: readonly string[];
+  loading: boolean;
   compact: boolean;
   onOpenFolder: (folder: string) => void;
   drop: FolderDrop;
@@ -252,15 +253,16 @@ function FolderArea({ folders, counts, unverified, compact, onOpenFolder, drop, 
 
   return (
     <>
-      <div ref={areaRef} className={compact ? "folder-area folder-area-compact" : "folder-area"} role="list" aria-label="Folders"
+      <div ref={areaRef} className={compact ? "folder-area folder-area-compact" : "folder-area"} role="list" aria-label="Folders" aria-busy={loading || undefined}
         style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${columnWidth}px, 1fr))`, gridAutoRows: rowHeight,
           height, maxHeight: chosenHeight === null ? Math.min(2 * rowHeight, maxHeight) : maxHeight }}
         onContextMenu={spaceMenu(onSpaceContextMenu)} {...edgeScroll}>
+        {loading && <span className="photo-empty">Loading Folders…</span>}
         {folders.map((path) => (
           <div key={path} className="folder-cell" role="listitem">
             <FolderTile path={path} count={counts.get(path) ?? 0}
               uncertain={unverified.some((area) => isUnverified(path, [area]) || area.startsWith(`${path}/`))}
-              unverified={isUnverified(path, unverified)} compact={compact} onOpen={onOpenFolder} onContextMenu={onFolderContextMenu} drop={drop} />
+              unverified={isUnverified(path, unverified)} disabled={loading} compact={compact} onOpen={onOpenFolder} onContextMenu={onFolderContextMenu} drop={drop} />
           </div>
         ))}
       </div>
@@ -459,7 +461,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const [movingPhotos, setMovingPhotos] = useState<readonly string[]>([]);
   const moving = movingPhotos.length > 0;
   const [moveMessage, setMoveMessage] = useState<{ text: string; failed: boolean } | null>(null);
-  const [result, setResult] = useState<(PhotoScan & { generation: number }) | null>(null);
+  const [result, setResult] = useState<(PhotoScan & { generation: number; partial?: boolean }) | null>(null);
   const resultRef = useRef(result);
   resultRef.current = result;
   const sortActive = sort?.active ?? false;
@@ -467,24 +469,46 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   // Each mode keeps its own place, in memory only; a new Library starts both at its root.
   const [places, setPlaces] = useState<FolderPlaces>(START_PLACES);
   const [placesRoot, setPlacesRoot] = useState(root);
+  const opened = useRef({ root, complete: false });
   if (placesRoot !== root) {
     setPlacesRoot(root);
     setPlaces(START_PLACES);
+    opened.current = { root, complete: false };
     // The old Library's Photos would otherwise be taken for the new one's until its scan is done.
     setResult(null);
   }
   const [loading, setLoading] = useState(true);
+  const [opening, setOpening] = useState(true);
+  const [activity, setActivity] = useState({ folder: "", processed: 0 });
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    const openingAttempt = !opened.current.complete;
     setLoading(true);
+    setOpening(openingAttempt);
+    setActivity({ folder: "", processed: 0 });
     setError(null);
-    tauriPhotoPorts.scan(root)
+    tauriPhotoPorts.scan(root, openingAttempt ? (event) => {
+      if (!active) return;
+      if (event.kind === "progress") {
+        setActivity({ folder: event.folder, processed: event.processed });
+        return;
+      }
+      if (resultRef.current) return;
+      const parts = event.folder.split("/");
+      const folders = event.folder ? parts.map((_, index) => parts.slice(0, index + 1).join("/")) : [];
+      setResult({ photos: event.photos, folders, warnings: [], unverified: [], generation: scan, partial: true });
+      if (event.folder) setPlaces(mapPlaces(START_PLACES, ({ history }) => ({
+        history: visitFolder(history, event.folder), notice: null,
+      })));
+    } : undefined, controller.signal)
       .then((result) => {
         if (!active) return;
         const areas = result.unverified ?? (result.warnings.length > 0 ? [""] : []);
+        opened.current.complete = true;
         result = { ...result, unverified: areas };
         const previous = resultRef.current;
         if (previous && areas.length > 0) {
@@ -515,14 +539,14 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
       .finally(() => {
         if (active) setLoading(false);
       });
-    return () => { active = false; };
+    return () => { active = false; controller.abort(); };
   }, [root, scan, updateProgress]);
   useEffect(() => {
     if (result) onPhotosChange?.(result.photos);
   }, [result, onPhotosChange]);
   const progressLoaded = progress !== null;
   useEffect(() => {
-    if (!result || !progressLoaded) return;
+    if (!result || result.partial || !progressLoaded) return;
     updateProgress((current) => progressAfterRescan(
       current, result.photos.map((photo) => photo.path), result.folders, result.unverified,
     ), { ifLoaded: true });
@@ -537,6 +561,8 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   }, [comparison.shown, progressLoaded, sortActive, root, result, updateProgress]);
 
   const { history, notice } = places[mode];
+  const openingBusy = opening && loading;
+  const waitingForProgress = sortActive && !progress && !progressError;
   const folder = result ? currentFolder(history) : "";
   const contentIndex = usePhotoIdentities(root, result?.photos ?? null, album);
   const identities = useMemo(() => new Map([...contentIndex.identities].map(([path, identity]): [string, PhotoIdentity] =>
@@ -567,12 +593,13 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
     name, path: parts.slice(0, index + 1).join("/"),
   })) : [];
   function openFolder(path: string) {
+    if (openingBusy) return;
     setPlaces((current) => ({ ...current, [mode]: { history: visitFolder(current[mode].history, path), notice: null } }));
   }
 
   /** Goes back (-1) or forward (1). A Folder gone from disk is found by a rescan, which falls back to its parent. */
   function stepFolderHistory(direction: 1 | -1) {
-    if (!result || !canStepFolder(history, direction)) return;
+    if (openingBusy || !result || !canStepFolder(history, direction)) return;
     const next = stepFolder(history, direction);
     setPlaces((current) => ({ ...current, [mode]: { history: next, notice: null } }));
     const target = currentFolder(next);
@@ -610,7 +637,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   }, [visible]);
 
   useEffect(() => { setResetFolder(null); }, [root, sortActive]);
-  const grid = photos.map((photo) => photo.path);
+  const grid = waitingForProgress ? [] : photos.map((photo) => photo.path);
   const gridRef = useRef(grid);
   gridRef.current = grid;
   const comparisonRef = useRef(comparison);
@@ -683,6 +710,10 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const endDrag = () => dragChange(null);
 
   async function send(paths: string[], target: string, copy = false) {
+    if (openingBusy) {
+      setMoveMessage({ text: "Photos cannot be moved or copied until the Library scan finishes.", failed: true });
+      return;
+    }
     const gridBefore = gridRef.current;
     // The last message stays until this move replaces it, so the grid below it doesn't jump.
     setMovingPhotos(paths);
@@ -724,7 +755,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   const sendTargets = result?.folders.filter((path) => !isProtectedFolder(path)) ?? [];
   const isAllIn = (paths: readonly string[]) => (target: string) => paths.every((path) => parentFolder(path) === target);
   function sendToFolderItems(paths: string[], copy: boolean): MenuItem[] {
-    const unavailable = !(copy ? onCopyPhotos : onSendPhotos) || moving;
+    const unavailable = !(copy ? onCopyPhotos : onSendPhotos) || moving || openingBusy;
     const alreadyIn = isAllIn(paths);
     const level = (parent: string): MenuItem[] => [
       ...sendTargets.filter((path) => parentFolder(path) === parent).map((path) => ({
@@ -743,11 +774,13 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
   }
 
   async function createFolder(parent: string, name: string) {
+    if (openingBusy) throw new Error("Folders cannot be created until the Library scan finishes.");
     addFolder(await onCreateFolder!(parent, name));
     setNaming(null);
   }
 
   async function renameFolder(folder: string, name: string) {
+    if (openingBusy) throw new Error("Folders cannot be renamed until the Library scan finishes.");
     const rename: FolderRename = { from: folder, to: await onRenameFolder!(folder, name) };
     updateProgress((current) => progressAfterRename(current, rename));
     setNaming(null);
@@ -764,12 +797,13 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
     setScan((value) => value + 1);
   }
 
-  const canRename = (path: string) => onRenameFolder !== undefined && !moving && path !== "" && !isProtectedFolder(path);
+  const canRename = (path: string) => onRenameFolder !== undefined && !moving && !openingBusy && path !== "" && !isProtectedFolder(path);
   const openFolderMenu = (where: "folder" | "space") => (path: string, event: ReactMouseEvent) =>
     setMenu({ path, where, x: event.clientX, y: event.clientY });
   const spaceContextMenu = (event: ReactMouseEvent) => openFolderMenu("space")(folder, event);
 
   async function sendToNewFolder(paths: string[], parent: string, name: string, copy: boolean) {
+    if (openingBusy) throw new Error("Folders cannot be created until the Library scan finishes.");
     if (!onCreateFolder) throw new Error("Folders can't be created here.");
     const destination = await onCreateFolder(parent, name);
     addFolder(destination);
@@ -790,12 +824,12 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
       return [{ label: "Rename…", onSelect: () => setNaming({ kind: "rename", folder: path }), disabled: !canRename(path) }];
     }
     if (where === "space") {
-      return [{ label: "New Folder…", onSelect: () => setNaming({ kind: "create", parent: path }), disabled: !onCreateFolder }];
+      return [{ label: "New Folder…", onSelect: () => setNaming({ kind: "create", parent: path }), disabled: !onCreateFolder || openingBusy }];
     }
     const inComparison = comparison.shown.includes(path);
     const targets = sortActive ? photosActedOn(comparison, path, where) : [path];
-    const sendItem = { label: "Move to Folder...", items: sendToFolderItems(targets, false) };
-    const copyItem = { label: "Copy to Folder...", items: sendToFolderItems(targets, true) };
+    const sendItem = { label: "Move to Folder...", items: sendToFolderItems(targets, false), disabled: openingBusy };
+    const copyItem = { label: "Copy to Folder...", items: sendToFolderItems(targets, true), disabled: openingBusy };
     if (!sortActive) return [sendItem, copyItem];
     const allReviewed = progress !== null && targets.every((target) => progress.reviewed.has(target));
     const reviewItem: MenuItem = {
@@ -828,7 +862,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
 
   // A Folder already holding every dragged Photo is no target, such as the current Folder for a drag from the grid.
   const drop: FolderDrop = (target) => {
-    if (!(copyDrag ? onCopyPhotos : onSendPhotos) || !dragged || moving || isAllIn(dragged)(target)
+    if (openingBusy || !(copyDrag ? onCopyPhotos : onSendPhotos) || !dragged || moving || isAllIn(dragged)(target)
       || isProtectedFolder(target)) return {};
     return {
       className: ["drop-target", dropOver === target && "drop-target-over", copyDrag && "drop-target-copy"].filter(Boolean).join(" "),
@@ -895,7 +929,9 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
       </span>, window.document.body)}
       <header className="photo-browser-header">
         <span className="photo-count" role="status">
-          {loading ? "Scanning Library..." : result ? `${photos.length.toLocaleString()} Photos` : "Scan failed"}
+          {openingBusy ? <><span className="scan-spinner" aria-hidden="true" /><span>
+            {result?.partial ? "Scanning remaining Library" : "Preparing Library"}: {activity.processed.toLocaleString()} Photos checked · {activity.folder || "Library root"}
+          </span></> : loading ? "Scanning Library..." : result ? `${photos.length.toLocaleString()} Photos` : "Scan failed"}
         </span>
         <div className="photo-browser-tools">
           {onCopyByDefaultChange && <div className="photo-drag-action" role="group" aria-label="Photo drag action"
@@ -905,7 +941,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
             <button type="button" className="button-quiet" aria-pressed={copyByDefault}
               onClick={() => onCopyByDefaultChange(true)}>Copy</button>
           </div>}
-          {onCreateFolder && <button type="button" className="button-quiet" disabled={!result}
+          {onCreateFolder && <button type="button" className="button-quiet" disabled={!result || openingBusy}
             onClick={() => setNaming({ kind: "create", parent: folder })}>New Folder…</button>}
           {sortActive && <button type="button" className="button-quiet" disabled={!result || !progress}
             onClick={() => setResetFolder({ root, folder })}>Mark all unreviewed</button>}
@@ -918,16 +954,16 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
       {result && (
         <div className="photo-folder-bar">
           <button type="button" className="photo-history-button" aria-label="Back" title="Back (Alt+←)"
-            disabled={!canStepFolder(history, -1)} onClick={() => stepFolderHistory(-1)}>←</button>
+            disabled={openingBusy || !canStepFolder(history, -1)} onClick={() => stepFolderHistory(-1)}>←</button>
           <button type="button" className="photo-history-button" aria-label="Forward" title="Forward (Alt+→)"
-            disabled={!canStepFolder(history, 1)} onClick={() => stepFolderHistory(1)}>→</button>
+            disabled={openingBusy || !canStepFolder(history, 1)} onClick={() => stepFolderHistory(1)}>→</button>
           <nav className="photo-breadcrumbs" aria-label="Photo folders">
-            <button type="button" aria-current={folder === "" ? "page" : undefined}
+            <button type="button" disabled={openingBusy} aria-current={folder === "" ? "page" : undefined}
               onClick={() => openFolder("")} {...drop("")}>Library</button>
             {ancestors.map((ancestor) => (
               <span key={ancestor.path}>
                 <span aria-hidden="true"> / </span>
-                <button type="button" aria-current={ancestor.path === folder ? "page" : undefined}
+                <button type="button" disabled={openingBusy} aria-current={ancestor.path === folder ? "page" : undefined}
                   onClick={() => openFolder(ancestor.path)} {...drop(ancestor.path)}>{ancestor.name}</button>
               </span>
             ))}
@@ -937,14 +973,23 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
         </div>
       )}
       <div className="photo-browser-body">
-        {folders.length > 0 && <FolderArea key={`${root}:${folder}`} folders={folders} counts={folderCounts} unverified={result?.unverified ?? []} compact={compact} onOpenFolder={openFolder} drop={drop}
+        {openingBusy && <p className="photo-empty" role="status">Folder navigation, Photo moves and copies, and Folder changes are unavailable until the Library scan finishes.</p>}
+        {(folders.length > 0 || (opening && loading)) && <FolderArea key={`${root}:${folder}`} folders={folders} counts={folderCounts} unverified={result?.unverified ?? []}
+          loading={opening && loading} compact={compact} onOpenFolder={openFolder} drop={drop}
           onFolderContextMenu={openFolderMenu("folder")} onSpaceContextMenu={spaceContextMenu} edgeScroll={edgeScroll} />}
         <div className="photo-browser-photos">
           {notice && <p className="photo-empty" role="status">{notice}</p>}
           {moveMessage && (moveMessage.failed
             ? <p className="error-banner" role="alert">{moveMessage.text}</p>
             : <p className="photo-empty" role="status">{moveMessage.text}</p>)}
-          {error && <p className="error-banner" role="alert">{error}</p>}
+          {error && <div className="error-banner" role="alert">
+            <p>{error}</p>
+            <button type="button" className="button-quiet" onClick={() => setScan((value) => value + 1)}>Retry Library scan</button>
+          </div>}
+          {!loading && !error && result && (result.unverified?.length ?? 0) > 0 && <div className="error-banner" role="alert">
+            <p>Library scan incomplete. Some Photos or Folders could not be verified.</p>
+            <button type="button" className="button-quiet" onClick={() => setScan((value) => value + 1)}>Retry Library scan</button>
+          </div>}
           {pendingIdentities > 0 && <p className="photo-empty" role="status">
             Checking Photo Usage... {pendingIdentities} Photos remaining.{unusedOnly && " Unresolved Photos are excluded from Unused."}
           </p>}
@@ -959,6 +1004,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
             <button type="button" className="button-quiet" onClick={contentIndex.retry}>Retry Usage check</button>
           </div>}
           {progressError && <p className="error-banner" role="alert">{progressError}</p>}
+          {waitingForProgress && result && <p className="photo-empty" role="status">Restoring reviewed Photos and Folder position…</p>}
           {result && result.warnings.length > 0 && (
             <details className="photo-warnings">
               <summary>{result.warnings.length} scan warning(s)</summary>
@@ -972,7 +1018,7 @@ export default function PhotoBrowser({ root, album = null, compact = false, onCo
                 ? "No verified unused Photos in this folder yet."
                 : unusedOnly && album ? "No unused Photos in this folder." : "No Photos in this folder."}</p>
           )}
-          {result && <PhotoGrid key={`${root}:${folder}:${unusedOnly}`} root={root} generation={result.generation}
+          {result && !waitingForProgress && <PhotoGrid key={`${root}:${folder}:${unusedOnly}`} root={root} generation={result.generation}
             photos={photos} usage={usage} compact={compact}
             onDragStart={startDrag("grid")} onDragEnd={endDrag} dragging={dragged !== null}
             shown={sortActive ? comparison.shown : []} moving={movingPhotos}

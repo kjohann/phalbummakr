@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from "react";
 import { anchoredScroll, comparisonGrid, MAX_ZOOM, MIN_ZOOM, stepZoom, usageForPhoto, wheelZoomFactor, zoomBy, zoomLabel, type Photo, type PhotoUsageState, type ZoomChange } from "../core";
 import UsageBadge from "./UsageBadge";
 import { tauriPhotoPorts } from "./tauriPhotoPorts";
@@ -153,6 +153,7 @@ export default function SortView({ root, photos, selected, usage, leaving = [], 
 }) {
   const [view, setView] = useState<HTMLDivElement | null>(null);
   useViewZoom(view, zoom, onZoomChange);
+  const descriptionId = useId();
   if (photos.length === 0) {
     return <div className="sort-view sort-view--empty">
       <p>Click a Photo to show it here. Ctrl-click Photos to compare them.</p>
@@ -163,14 +164,14 @@ export default function SortView({ root, photos, selected, usage, leaving = [], 
   const layout = { "--columns": columns, "--rows": rows, "--zoom": zoom } as CSSProperties;
   return <div className="sort-view" ref={setView}>
     <div className={comparing ? "sort-view-grid" : "sort-view-grid sort-view-grid--single"} role="group" aria-label={comparing ? "Comparison" : "Shown Photo"} style={layout}>
-      {photos.map((photo) => {
+      {photos.map((photo, index) => {
         const name = photo.path.split("/").pop()!;
         const isSelected = comparing && selected.includes(photo.path);
         const content = <>
           <SortPhoto root={root} photo={photo} usage={usageForPhoto(usage, photo.path)} />
           <span className="sort-photo-caption">
             <span className="photo-name">{name}</span>
-            {unverified.includes(photo.path) && <span className="photo-unverified" aria-label="Could not verify">Could not verify</span>}
+            {unverified.includes(photo.path) && <span id={`${descriptionId}-${index}`} className="photo-unverified" aria-label="Could not verify">Could not verify</span>}
             {isSelected && <span className="sort-photo-selected">Selected</span>}
           </span>
         </>;
@@ -185,6 +186,7 @@ export default function SortView({ root, photos, selected, usage, leaving = [], 
         return comparing
           ? <button key={photo.path} type="button" className={className}
             aria-pressed={isSelected} aria-label={`${isSelected ? "Unselect" : "Select"} ${name}`} title={photo.path}
+            aria-describedby={unverified.includes(photo.path) ? `${descriptionId}-${index}` : undefined}
             onClick={() => onToggleSelected(photo.path)} onContextMenu={menu} {...drag}>{content}</button>
           : <figure key={photo.path} className={className} title={photo.path} onContextMenu={menu} {...drag}>{content}</figure>;
       })}

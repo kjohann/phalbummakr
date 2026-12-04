@@ -3,10 +3,12 @@ use exif::{In, Tag};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata};
-use std::io::{BufReader, Cursor, Write};
+use std::io::{BufReader, Cursor, Seek, Write};
 use std::path::{Component, Path};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Photo {
     pub path: String,
@@ -25,7 +27,31 @@ pub struct ScanResult {
     pub unverified: Vec<String>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum OpeningScanEvent {
+    Progress { folder: String, processed: usize },
+    Initial { folder: String, photos: Vec<Photo> },
+}
+
+#[cfg(test)]
 pub fn scan_library(root: &Path) -> Result<ScanResult, String> {
+    scan_library_opening(root, |_| {})
+}
+
+#[cfg(test)]
+pub fn scan_library_opening(
+    root: &Path,
+    emit: impl FnMut(OpeningScanEvent),
+) -> Result<ScanResult, String> {
+    scan_library_cancellable(root, &AtomicBool::new(false), emit)
+}
+
+pub fn scan_library_cancellable(
+    root: &Path,
+    cancelled: &AtomicBool,
+    mut emit: impl FnMut(OpeningScanEvent),
+) -> Result<ScanResult, String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let mut result = ScanResult {
         photos: Vec::new(),
@@ -33,7 +59,14 @@ pub fn scan_library(root: &Path) -> Result<ScanResult, String> {
         warnings: Vec::new(),
         unverified: Vec::new(),
     };
-    scan_folder(&root, &root, &mut result)?;
+    let mut scan = OpeningScan {
+        emit: &mut emit,
+        initial_sent: false,
+        processed: 0,
+        last_progress: Instant::now(),
+        cancelled,
+    };
+    scan_folder(&root, &root, &mut result, &mut scan)?;
     result.photos.sort_by(|a, b| {
         a.capture_date
             .cmp(&b.capture_date)
@@ -45,9 +78,36 @@ pub fn scan_library(root: &Path) -> Result<ScanResult, String> {
     Ok(result)
 }
 
-fn scan_folder(root: &Path, folder: &Path, result: &mut ScanResult) -> Result<(), String> {
+struct OpeningScan<'a, F> {
+    emit: &'a mut F,
+    initial_sent: bool,
+    processed: usize,
+    last_progress: Instant,
+    cancelled: &'a AtomicBool,
+}
+
+fn scan_folder<F: FnMut(OpeningScanEvent)>(
+    root: &Path,
+    folder: &Path,
+    result: &mut ScanResult,
+    scan: &mut OpeningScan<F>,
+) -> Result<(), String> {
+    if scan.cancelled.load(Ordering::Relaxed) {
+        return Err("Library scan cancelled.".into());
+    }
+    let current_folder = relative_path(root, folder).unwrap_or_default();
+    (scan.emit)(OpeningScanEvent::Progress {
+        folder: current_folder.clone(),
+        processed: scan.processed,
+    });
     let entries = fs::read_dir(folder).map_err(|error| error.to_string())?;
+    let mut children = Vec::new();
+    let start = result.photos.len();
+    let mut photo_candidates = 0;
     for entry in entries {
+        if scan.cancelled.load(Ordering::Relaxed) {
+            return Err("Library scan cancelled.".into());
+        }
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
@@ -88,14 +148,9 @@ fn scan_folder(root: &Path, folder: &Path, result: &mut ScanResult) -> Result<()
                     continue;
                 }
             }
-            if let Err(error) = scan_folder(root, &path, result) {
-                result.warnings.push(format!("{}: {error}", path.display()));
-                result.unverified.push(
-                    relative_path(root, &path)
-                        .unwrap_or_else(|_| relative_path(root, folder).unwrap_or_default()),
-                );
-            }
+            children.push(path);
         } else if kind.is_file() && is_photo(&path) {
+            photo_candidates += 1;
             match read_photo(root, &path, &mut result.warnings) {
                 Ok(photo) => result.photos.push(photo),
                 Err(error) => {
@@ -106,6 +161,45 @@ fn scan_folder(root: &Path, folder: &Path, result: &mut ScanResult) -> Result<()
                     );
                 }
             }
+            scan.processed += 1;
+            if scan.last_progress.elapsed() >= Duration::from_millis(100) {
+                (scan.emit)(OpeningScanEvent::Progress {
+                    folder: current_folder.clone(),
+                    processed: scan.processed,
+                });
+                scan.last_progress = Instant::now();
+            }
+        }
+    }
+    if !scan.initial_sent
+        && (result.photos.len() > start || (folder == root && photo_candidates > 0))
+    {
+        let mut photos = result.photos[start..].to_vec();
+        photos.sort_by(|a, b| {
+            a.capture_date
+                .cmp(&b.capture_date)
+                .then(a.path.cmp(&b.path))
+        });
+        (scan.emit)(OpeningScanEvent::Initial {
+            folder: current_folder,
+            photos,
+        });
+        scan.initial_sent = true;
+    }
+    children.sort();
+    for path in children {
+        if scan.cancelled.load(Ordering::Relaxed) {
+            return Err("Library scan cancelled.".into());
+        }
+        if let Err(error) = scan_folder(root, &path, result, scan) {
+            if scan.cancelled.load(Ordering::Relaxed) {
+                return Err(error);
+            }
+            result.warnings.push(format!("{}: {error}", path.display()));
+            result.unverified.push(
+                relative_path(root, &path)
+                    .unwrap_or_else(|_| relative_path(root, folder).unwrap_or_default()),
+            );
         }
     }
     Ok(())
@@ -144,8 +238,13 @@ fn relative_path(root: &Path, path: &Path) -> Result<String, String> {
 
 fn read_photo(root: &Path, path: &Path, warnings: &mut Vec<String>) -> Result<Photo, String> {
     let relative = relative_path(root, path)?;
-    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
-    let (width, height) = image::image_dimensions(path).map_err(|error| error.to_string())?;
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    let mut reader = BufReader::new(file);
+    let format = image::ImageFormat::from_path(path).map_err(|error| error.to_string())?;
+    let (width, height) = image::ImageReader::with_format(&mut reader, format)
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
     let modified: DateTime<chrono::Utc> = metadata
         .modified()
         .map_err(|error| error.to_string())?
@@ -158,8 +257,8 @@ fn read_photo(root: &Path, path: &Path, warnings: &mut Vec<String>) -> Result<Ph
         height,
         orientation: 1,
     };
-    let file = File::open(path).map_err(|error| error.to_string())?;
-    match exif::Reader::new().read_from_container(&mut BufReader::new(file)) {
+    reader.rewind().map_err(|error| error.to_string())?;
+    match exif::Reader::new().read_from_container(&mut reader) {
         Ok(exif) => {
             if let Some(orientation) = exif
                 .get_field(Tag::Orientation, In::PRIMARY)
@@ -598,6 +697,100 @@ pub(crate) mod tests {
         assert_eq!(result.unverified, ["blocked"]);
         assert_eq!(result.photos.len(), 1);
         assert_eq!(result.warnings.len(), 1);
+    }
+
+    #[test]
+    fn opening_scan_publishes_the_complete_sorted_root_before_scanning_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("child");
+        fs::create_dir(&child).unwrap();
+        for name in ["z.png", "a.png"] {
+            let path = dir.path().join(name);
+            write_photo(&path);
+            File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+                .unwrap();
+        }
+        let mut events = Vec::new();
+        let result = scan_library_opening(dir.path(), |event| {
+            let event = serde_json::to_value(event).unwrap();
+            if event["kind"] == "initial" {
+                write_photo(&child.join("later.png"));
+            }
+            events.push(event);
+        })
+        .unwrap();
+        let initial = events
+            .iter()
+            .find(|event| event["kind"] == "initial")
+            .unwrap();
+        assert_eq!(initial["folder"], "");
+        assert_eq!(
+            initial["photos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|photo| photo["path"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["a.png", "z.png"]
+        );
+        assert!(result
+            .photos
+            .iter()
+            .any(|photo| photo.path == "child/later.png"));
+        assert!(events.iter().any(|event| event["kind"] == "progress"));
+    }
+
+    #[test]
+    fn opening_scan_chooses_first_nonempty_folder_or_finishes_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut events = Vec::new();
+        let result = scan_library_opening(dir.path(), |event| {
+            events.push(serde_json::to_value(event).unwrap())
+        })
+        .unwrap();
+        assert!(result.photos.is_empty());
+        assert!(!events.iter().any(|event| event["kind"] == "initial"));
+
+        fs::create_dir(dir.path().join("a-empty")).unwrap();
+        fs::create_dir(dir.path().join("b-photos")).unwrap();
+        write_photo(&dir.path().join("b-photos").join("one.png"));
+        let mut events = Vec::new();
+        scan_library_opening(dir.path(), |event| {
+            events.push(serde_json::to_value(event).unwrap())
+        })
+        .unwrap();
+        let initial = events
+            .iter()
+            .find(|event| event["kind"] == "initial")
+            .unwrap();
+        assert_eq!(initial["folder"], "b-photos");
+        assert_eq!(initial["photos"][0]["path"], "b-photos/one.png");
+    }
+
+    #[test]
+    fn cancelled_opening_scan_stops_before_reading_descendants() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("child")).unwrap();
+        write_photo(&dir.path().join("root.png"));
+        write_photo(&dir.path().join("child").join("later.png"));
+        let cancelled = AtomicBool::new(false);
+        let mut events = Vec::new();
+        let result = scan_library_cancellable(dir.path(), &cancelled, |event| {
+            let event = serde_json::to_value(event).unwrap();
+            if event["kind"] == "initial" {
+                cancelled.store(true, Ordering::Relaxed);
+            }
+            events.push(event);
+        });
+        assert!(result.is_err());
+        assert!(!events
+            .iter()
+            .any(|event| event["kind"] == "progress" && event["folder"] == "child"));
     }
 
     #[test]

@@ -1,10 +1,11 @@
-import { invoke } from "@tauri-apps/api/core";
-import type { ContentIndexBatch, Photo, PhotoScan } from "../core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { ContentIndexBatch, OpeningScanEvent, Photo, PhotoScan } from "../core";
 import { createRequestQueue } from "./requestQueue";
 
 const queuedThumbnail = createRequestQueue(4);
 const previewRequests = new Map<string, { revision: string | null; pending: boolean; promise: Promise<string> }>();
 const MAX_CACHED_PREVIEWS = 8;
+let scanSequence = 0;
 
 function trimPreviewRequests() {
   while (previewRequests.size > MAX_CACHED_PREVIEWS) {
@@ -46,7 +47,23 @@ function previewRequest(root: string, path: string, revision?: string): Promise<
 
 export const tauriPhotoPorts = {
   index: (root: string, paths: string[]) => invoke<ContentIndexBatch>("index_photo_contents", { root, paths }),
-  scan: (root: string) => invoke<PhotoScan>("scan_photos", { root }),
+  scan: (root: string, onEvent?: (event: OpeningScanEvent) => void, signal?: AbortSignal) => {
+    const id = `${Date.now()}-${++scanSequence}`;
+    const channel = new Channel<OpeningScanEvent>();
+    let started = false;
+    const cancel = () => {
+      if (started) void invoke("cancel_photo_scan", { id }).catch((error: unknown) =>
+        console.error("Could not cancel the Library scan:", error));
+    };
+    channel.onmessage = (event) => {
+      started = true;
+      if (signal?.aborted) cancel();
+      else onEvent?.(event);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    return invoke<PhotoScan>("scan_photos", { root, id, onEvent: channel })
+      .finally(() => signal?.removeEventListener("abort", cancel));
+  },
   /** Reads the Photos at `paths` as a scan would, such as after they were moved. */
   read: (root: string, paths: string[]) => invoke<Photo[]>("read_photos", { root, paths }),
   preview: (root: string, path: string) => previewRequest(root, path),

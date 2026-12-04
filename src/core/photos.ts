@@ -21,6 +21,10 @@ export interface PhotoScan {
   unverified: string[];
 }
 
+export type OpeningScanEvent =
+  | { kind: "progress"; folder: string; processed: number }
+  | { kind: "initial"; folder: string; photos: Photo[] };
+
 export function isUnverified(path: string, areas: readonly string[]): boolean {
   return areas.some((area) => area === "" || path === area || path.startsWith(`${area}/`));
 }

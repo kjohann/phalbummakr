@@ -3,12 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { addPhotoSlot, createAlbum, duplicatePage, placePhoto, type Album, type ContentIndexBatch, type PhotoMove } from "../core";
+import { addPhotoSlot, createAlbum, duplicatePage, placePhoto, type Album, type ContentIndexBatch, type OpeningScanEvent, type PhotoMove } from "../core";
 import PhotoBrowser, { type SortCommandName } from "./PhotoBrowser";
 import { hasPhotoDrag, readPhotoDrag } from "./photoDrag";
 import { tauriPhotoPorts } from "./tauriPhotoPorts";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class { onmessage = () => {}; } }));
 
 beforeEach(() => {
   vi.stubGlobal("DragEvent", MouseEvent);
@@ -38,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -67,6 +68,257 @@ function movedRecords(photos: ReturnType<typeof photo>[], paths: string[]) {
   const name = (path: string) => path.split("/").pop();
   return paths.map((path) => ({ ...photos.find((scanned) => name(scanned.path) === name(path))!, path, revision: `moved:${path}` }));
 }
+
+it("shows the stable root grid while descendants are still scanning", async () => {
+  const first = photo(0);
+  let emit: ((event: { kind: "initial"; folder: string; photos: ReturnType<typeof photo>[] }) => void) | undefined;
+  let finish!: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, onEvent?: typeof emit) => {
+    emit = onEvent;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "read_sort_progress" ? null : "data:image/png;base64,dGVzdA==");
+  render(<PhotoBrowser root="D:\\Photos" />);
+  await waitFor(() => expect(emit).toBeDefined());
+  act(() => emit!({ kind: "initial", folder: "", photos: [first] }));
+  expect(await screen.findByText(first.path)).toBeTruthy();
+  expect(screen.getByRole("list", { name: "Folders" }).getAttribute("aria-busy")).toBe("true");
+  expect((screen.getByRole("button", { name: "Rescan" }) as HTMLButtonElement).disabled).toBe(true);
+  act(() => finish({ photos: [first], folders: [], warnings: [], unverified: [] }));
+  await waitFor(() => expect((screen.getByRole("button", { name: "Rescan" }) as HTMLButtonElement).disabled).toBe(false));
+});
+
+it("identifies the first nonempty Folder when the Library root is empty", async () => {
+  let emit: ((event: OpeningScanEvent) => void) | undefined;
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, onEvent) => {
+    emit = onEvent;
+    return new Promise(() => {});
+  });
+  vi.mocked(invoke).mockResolvedValue("data:image/png;base64,dGVzdA==");
+  render(<PhotoBrowser root="D:\\Photos" />);
+  await waitFor(() => expect(emit).toBeDefined());
+  act(() => emit!({ kind: "initial", folder: "trips/summer", photos: [{ ...photo(0), path: "trips/summer/a.jpg" }] }));
+  expect(await screen.findByText("a.jpg")).toBeTruthy();
+  expect(within(screen.getByRole("navigation", { name: "Photo folders" })).getByText("summer").getAttribute("aria-current")).toBe("page");
+});
+
+it("reports live opening activity and disables Folder-changing actions until scanning finishes", async () => {
+  let emit: ((event: OpeningScanEvent) => void) | undefined;
+  let finish!: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, onEvent) => {
+    emit = onEvent;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "read_sort_progress" ? null : "data:image/png;base64,dGVzdA==");
+  render(<PhotoBrowser root="D:\\Photos" onCreateFolder={vi.fn()} onSendPhotos={vi.fn()} onCopyPhotos={vi.fn()} />);
+  await waitFor(() => expect(emit).toBeDefined());
+  act(() => emit!({ kind: "progress", folder: "", processed: 2 }));
+  expect(screen.getByText(/Preparing Library.*2 Photos checked.*Library root/)).toBeTruthy();
+  act(() => emit!({ kind: "initial", folder: "", photos: [photo(0)] }));
+  const tile = await screen.findByText(photo(0).path);
+  expect(screen.queryByLabelText("Could not verify")).toBeNull();
+  expect((screen.getByRole("button", { name: "New Folder…" }) as HTMLButtonElement).disabled).toBe(true);
+  const transfer = photoTransfer();
+  fireEvent.dragStart(tile.closest("figure")!, { dataTransfer: transfer });
+  expect(readPhotoDrag(transfer as unknown as DataTransfer)).toMatchObject({
+    path: photo(0).path, width: photo(0).width, height: photo(0).height,
+  });
+  fireEvent.dragEnd(tile.closest("figure")!, { dataTransfer: transfer });
+  fireEvent.contextMenu(tile);
+  expect(screen.getByRole("menuitem", { name: "Move to Folder..." }).getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole("menuitem", { name: "Copy to Folder..." }).getAttribute("aria-disabled")).toBe("true");
+  act(() => emit!({ kind: "progress", folder: "holiday", processed: 3 }));
+  expect(screen.getByText(/Scanning remaining Library.*3 Photos checked.*holiday/)).toBeTruthy();
+  act(() => finish({ photos: [photo(0)], folders: ["holiday"], warnings: [], unverified: [] }));
+  await waitFor(() => expect((screen.getByRole("button", { name: "New Folder…" }) as HTMLButtonElement).disabled).toBe(false));
+});
+
+it("restores Sort progress before initial interaction and does not restore again when scanning finishes", async () => {
+  let emit: ((event: OpeningScanEvent) => void) | undefined;
+  let finish!: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+  let load!: (value: string) => void;
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, onEvent) => {
+    emit = onEvent;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "read_sort_progress") return new Promise<string>((resolve) => { load = resolve; });
+    return "data:image/png;base64,dGVzdA==";
+  });
+  const host = document.createElement("section");
+  document.body.append(host);
+  try {
+    render(<PhotoBrowser root="D:\\Photos" mode="sort"
+      sort={{ host, active: true, onComparisonChange: () => undefined }} />);
+    await waitFor(() => expect(emit).toBeDefined());
+    act(() => emit!({ kind: "initial", folder: "", photos: [photo(0), photo(1)] }));
+    expect(screen.queryByText(photo(0).path)).toBeNull();
+    await act(async () => load(JSON.stringify({
+      reviewed: [photo(1).path], folders: { "": { scrollTop: 0, shown: photo(1).path } },
+    })));
+    await within(host).findByRole("img", { name: photo(1).path });
+    const grid = within(screen.getByRole("list", { name: "Photos" }));
+    fireEvent.click(grid.getByText(photo(0).path));
+    await within(host).findByRole("img", { name: photo(0).path });
+    const descendant = { ...photo(2), path: "child/a.jpg", captureDate: 0 };
+    act(() => finish({ photos: [descendant, photo(0), photo(1)], folders: ["child"], warnings: [], unverified: [] }));
+    await screen.findByRole("button", { name: "Open folder child" });
+    expect(within(host).getByRole("img", { name: photo(0).path })).toBeTruthy();
+    expect(grid.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect.stringContaining(photo(0).path), expect.stringContaining(photo(1).path),
+    ]);
+  } finally {
+    host.remove();
+  }
+});
+
+it("preserves unseen progress and supports reviewing and Comparison during the opening scan", async () => {
+  let emit: ((event: OpeningScanEvent) => void) | undefined;
+  let finish!: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+  const writes: string[] = [];
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, onEvent) => {
+    emit = onEvent;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "read_sort_progress") return JSON.stringify({ reviewed: ["later/hidden.jpg"], folders: {} });
+    if (command === "write_sort_progress") { writes.push((args as { json: string }).json); return undefined; }
+    return "data:image/png;base64,dGVzdA==";
+  });
+  const host = document.createElement("section");
+  document.body.append(host);
+  try {
+    render(<PhotoBrowser root="D:\\Photos" mode="sort"
+      sort={{ host, active: true, onComparisonChange: () => undefined }} />);
+    await waitFor(() => expect(emit).toBeDefined());
+    act(() => emit!({ kind: "initial", folder: "", photos: [photo(0), photo(1), photo(2)] }));
+    const tile = (path: string) => within(screen.getByRole("list", { name: "Photos" })).getByText(path).closest("figure")!;
+    await screen.findByText(photo(0).path);
+    fireEvent.contextMenu(tile(photo(1).path));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark all up to here as reviewed" }));
+    expect(within(tile(photo(0).path)).getByLabelText("Reviewed")).toBeTruthy();
+    expect(within(tile(photo(1).path)).getByLabelText("Reviewed")).toBeTruthy();
+    expect(within(tile(photo(2).path)).queryByLabelText("Reviewed")).toBeNull();
+    fireEvent.click(tile(photo(0).path));
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await within(host).findByRole("img", { name: photo(1).path });
+    fireEvent.click(tile(photo(2).path), { ctrlKey: true });
+    fireEvent.click(within(host).getByRole("button", { name: `Select ${photo(2).path}` }));
+    await waitFor(() => expect(writes.length).toBeGreaterThan(0));
+    expect(JSON.parse(writes.at(-1)!).reviewed).toContain("later/hidden.jpg");
+    const descendant = { ...photo(3), path: "later/hidden.jpg" };
+    act(() => finish({ photos: [photo(0), photo(1), photo(2), descendant], folders: ["later"], warnings: [], unverified: [] }));
+    await screen.findByRole("button", { name: "Open folder later" });
+    expect(within(host).getByRole("button", { name: `Unselect ${photo(2).path}` })).toBeTruthy();
+    expect(within(host).getByRole("button", { name: `Select ${photo(1).path}` })).toBeTruthy();
+  } finally {
+    host.remove();
+  }
+});
+
+it("restores the initial scroll position once and keeps later scrolling when the scan finishes", async () => {
+  let emit: ((event: OpeningScanEvent) => void) | undefined;
+  let finish!: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+  let load!: (value: string) => void;
+  const photos = Array.from({ length: 40 }, (_, index) => photo(index));
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, onEvent) => {
+    emit = onEvent;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "read_sort_progress" ? new Promise<string>((resolve) => { load = resolve; }) : "data:image/png;base64,dGVzdA==");
+  const host = document.createElement("section");
+  document.body.append(host);
+  try {
+    render(<PhotoBrowser root="D:\\Photos" mode="sort"
+      sort={{ host, active: true, onComparisonChange: () => undefined }} />);
+    await waitFor(() => expect(emit).toBeDefined());
+    act(() => emit!({ kind: "initial", folder: "", photos }));
+    await waitFor(() => expect(load).toBeDefined());
+    await act(async () => load(JSON.stringify({ reviewed: [], folders: { "": { scrollTop: 640, shown: null } } })));
+    const grid = await screen.findByLabelText("Photo grid");
+    await waitFor(() => expect(grid.scrollTop).toBe(640));
+    fireEvent.scroll(grid, { target: { scrollTop: 800 } });
+    act(() => finish({ photos, folders: [], warnings: [], unverified: [] }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Rescan" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(grid.scrollTop).toBe(800);
+  } finally {
+    host.remove();
+  }
+});
+
+it("keeps the initial Folder visible after an incomplete scan and retries it", async () => {
+  let emit: ((event: OpeningScanEvent) => void) | undefined;
+  let finish!: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+  const scan = vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, onEvent) => {
+    emit = onEvent;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  vi.mocked(invoke).mockResolvedValue("data:image/png;base64,dGVzdA==");
+  render(<PhotoBrowser root="D:\\Photos" />);
+  await waitFor(() => expect(emit).toBeDefined());
+  act(() => emit!({ kind: "initial", folder: "", photos: [photo(0)] }));
+  act(() => finish({ photos: [photo(0)], folders: ["lost"], warnings: ["lost: disconnected"], unverified: ["lost"] }));
+  expect(await screen.findByText(/Library scan incomplete/)).toBeTruthy();
+  expect(screen.getByText(photo(0).path)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Retry Library scan" }));
+  await waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+  expect(screen.getByText(photo(0).path)).toBeTruthy();
+});
+
+it("retains previously loaded Photos if an opening retry cannot verify them", async () => {
+  const attempts: {
+    emit: (event: OpeningScanEvent) => void;
+    finish: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+    fail: (error: Error) => void;
+  }[] = [];
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, emit) =>
+    new Promise((finish, fail) => attempts.push({ emit: emit!, finish, fail })));
+  vi.mocked(invoke).mockResolvedValue("data:image/png;base64,dGVzdA==");
+  render(<PhotoBrowser root="D:\\Photos" />);
+  await waitFor(() => expect(attempts).toHaveLength(1));
+  act(() => attempts[0].emit({ kind: "initial", folder: "", photos: [photo(0), photo(1)] }));
+  act(() => attempts[0].fail(new Error("disconnected")));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry Library scan" }));
+  await waitFor(() => expect(attempts).toHaveLength(2));
+  act(() => attempts[1].emit({ kind: "initial", folder: "", photos: [photo(0)] }));
+  expect(screen.getByText(photo(1).path)).toBeTruthy();
+  act(() => attempts[1].finish({ photos: [photo(0)], folders: [], warnings: ["photo-1.jpg: read failed"], unverified: [photo(1).path] }));
+  await screen.findByText(/Library scan incomplete/);
+  expect(screen.getByText(photo(1).path)).toBeTruthy();
+});
+
+it("cancels obsolete scans and ignores late events and results after switching or closing", async () => {
+  const attempts: {
+    emit: (event: OpeningScanEvent) => void;
+    finish: (result: { photos: ReturnType<typeof photo>[]; folders: string[]; warnings: string[]; unverified: string[] }) => void;
+    signal: AbortSignal;
+  }[] = [];
+  vi.spyOn(tauriPhotoPorts, "scan").mockImplementation((_root, emit, signal) =>
+    new Promise((finish) => attempts.push({ emit: emit!, finish, signal: signal! })));
+  vi.mocked(invoke).mockResolvedValue("data:image/png;base64,dGVzdA==");
+  const { rerender, unmount } = render(<PhotoBrowser root="D:\\First" />);
+  await waitFor(() => expect(attempts).toHaveLength(1));
+  rerender(<PhotoBrowser root="D:\\Second" />);
+  await waitFor(() => expect(attempts).toHaveLength(2));
+  expect(attempts[0].signal.aborted).toBe(true);
+  act(() => attempts[1].emit({ kind: "initial", folder: "", photos: [photo(1)] }));
+  act(() => {
+    attempts[0].emit({ kind: "initial", folder: "", photos: [photo(0)] });
+    attempts[0].emit({ kind: "progress", folder: "old", processed: 99 });
+    attempts[0].finish({ photos: [photo(0)], folders: [], warnings: ["obsolete"], unverified: [""] });
+  });
+  expect(await screen.findByText(photo(1).path)).toBeTruthy();
+  expect(screen.queryByText(photo(0).path)).toBeNull();
+  expect(screen.queryByText("obsolete")).toBeNull();
+  expect(screen.queryByText(/99 Photos checked/)).toBeNull();
+  unmount();
+  expect(attempts[1].signal.aborted).toBe(true);
+  act(() => attempts[1].finish({ photos: [photo(1)], folders: [], warnings: ["late"], unverified: [""] }));
+  expect(screen.queryByText("late")).toBeNull();
+});
 
 it("updates Usage badges and the unused filter as the current Album changes", async () => {
   const first = photo(0);
@@ -667,7 +919,7 @@ it("renders only a small window of 2,500 Photos and lazily loads thumbnails as t
   await screen.findByText("2,500 Photos");
   await waitFor(() => expect(screen.getAllByRole("img").length).toBeGreaterThan(0));
   expect(screen.getAllByRole("listitem").length).toBeLessThan(30);
-  expect(invoke).toHaveBeenCalledWith("scan_photos", { root: "D:\\Photos" });
+  expect(invoke).toHaveBeenCalledWith("scan_photos", expect.objectContaining({ root: "D:\\Photos" }));
   expect(invoke).not.toHaveBeenCalledWith("photo_thumbnail", expect.objectContaining({ path: photos[2499].path }));
 
   fireEvent.scroll(screen.getByLabelText("Photo grid"), { target: { scrollTop: 199_400 } });
@@ -715,12 +967,12 @@ it("rescans added and removed Photos, reports warnings, and keeps the grid when 
 });
 
 it("retains an unverifiable Photo in the grid and Comparison while removing a confirmed deletion", async () => {
-  const [unverified, removed] = [photo(0), photo(1)];
+  const [unverified, removed, retained] = [photo(0), photo(1), photo(2)];
   let scans = 0;
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "scan_photos") return ++scans === 1
-      ? { photos: [unverified, removed], folders: [], warnings: [], unverified: [] }
-      : { photos: [], folders: [], warnings: ["photo-0.jpg: read failed"], unverified: [unverified.path] };
+      ? { photos: [unverified, removed, retained], folders: [], warnings: [], unverified: [] }
+      : { photos: [retained], folders: [], warnings: ["photo-0.jpg: read failed"], unverified: [unverified.path] };
     if (command === "read_sort_progress") return null;
     return "data:image/png;base64,dGVzdA==";
   });
@@ -731,11 +983,13 @@ it("retains an unverifiable Photo in the grid and Comparison while removing a co
       sort={{ host, active: true, onComparisonChange: () => undefined }} />);
     fireEvent.click(await screen.findByText(unverified.path));
     await within(host).findByRole("img", { name: unverified.path });
+    fireEvent.click(within(screen.getByRole("list", { name: "Photos" })).getByText(retained.path), { ctrlKey: true });
     fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
     await screen.findByText("photo-0.jpg: read failed");
     expect(within(screen.getByRole("list", { name: "Photos" })).getByText(unverified.path)).toBeTruthy();
     expect(within(screen.getByRole("list", { name: "Photos" })).queryByText(removed.path)).toBeNull();
     expect(within(host).getByRole("img", { name: unverified.path })).toBeTruthy();
+    expect(within(host).getByRole("button", { name: `Select ${unverified.path}`, description: "Could not verify" })).toBeTruthy();
     expect(screen.getAllByLabelText("Could not verify").length).toBeGreaterThanOrEqual(2);
   } finally {
     host.remove();
@@ -801,7 +1055,6 @@ it("preserves unverifiable saved progress loaded after a scan but forgets confir
   try {
     render(<PhotoBrowser root="D:\\Photos" mode="sort"
       sort={{ host, active: true, onComparisonChange: () => undefined }} />);
-    const tile = await screen.findByText(photo(0).path);
     await waitFor(() => expect(load).toBeDefined());
     await act(async () => load(JSON.stringify({
       reviewed: ["lost/hidden.jpg", "removed.jpg"],
@@ -812,6 +1065,7 @@ it("preserves unverifiable saved progress loaded after a scan but forgets confir
       },
     })));
     expect(screen.queryByText("hidden.jpg")).toBeNull();
+    const tile = await screen.findByText(photo(0).path);
     fireEvent.contextMenu(tile);
     fireEvent.click(screen.getByRole("menuitem", { name: "Mark as reviewed" }));
     await waitFor(() => expect(writes.length).toBeGreaterThan(0));
@@ -845,6 +1099,7 @@ it("keeps an unverifiable Folder and reports uncertain counts until a later scan
   fireEvent.click(trip);
   const kids = screen.getByRole("button", { name: "Open folder kids" });
   expect(within(kids).getByLabelText("Could not verify")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open folder kids", description: /Could not verify/ })).toBe(kids);
   fireEvent.click(kids);
   expect(screen.getByText("a.jpg")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Rescan" }));

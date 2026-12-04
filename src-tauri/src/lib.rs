@@ -8,12 +8,19 @@ mod settings;
 mod sorting;
 
 use base64::Engine;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use tauri::Manager;
 
 #[derive(Default)]
 struct SlotClipboard(Mutex<Option<(String, Option<u32>)>>);
+
+#[derive(Default)]
+struct PhotoScans(Mutex<HashMap<String, Arc<AtomicBool>>>);
 
 #[tauri::command]
 fn write_slot_clipboard(
@@ -187,10 +194,49 @@ async fn write_sort_progress(root: String, json: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn scan_photos(root: String) -> Result<photos::ScanResult, String> {
-    tauri::async_runtime::spawn_blocking(move || photos::scan_library(Path::new(&root)))
-        .await
+async fn scan_photos(
+    root: String,
+    id: String,
+    on_event: tauri::ipc::Channel<photos::OpeningScanEvent>,
+    scans: tauri::State<'_, PhotoScans>,
+) -> Result<photos::ScanResult, String> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    scans
+        .0
+        .lock()
         .map_err(|error| error.to_string())?
+        .insert(id.clone(), cancelled.clone());
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut delivery_error = None;
+        let result = photos::scan_library_cancellable(Path::new(&root), &cancelled, |event| {
+            if delivery_error.is_none() {
+                if let Err(error) = on_event.send(event) {
+                    delivery_error = Some(error.to_string());
+                    cancelled.store(true, Ordering::Relaxed);
+                }
+            }
+        });
+        if let Some(error) = delivery_error {
+            return Err(format!("Could not report Library scan progress: {error}"));
+        }
+        result
+    })
+    .await
+    .map_err(|error| error.to_string());
+    scans
+        .0
+        .lock()
+        .map_err(|error| error.to_string())?
+        .remove(&id);
+    result?
+}
+
+#[tauri::command]
+fn cancel_photo_scan(id: String, scans: tauri::State<'_, PhotoScans>) -> Result<(), String> {
+    if let Some(cancelled) = scans.0.lock().map_err(|error| error.to_string())?.get(&id) {
+        cancelled.store(true, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -424,6 +470,7 @@ async fn write_export_page(request: tauri::ipc::Request<'_>) -> Result<(), Strin
 pub fn run() {
     tauri::Builder::default()
         .manage(SlotClipboard::default())
+        .manage(PhotoScans::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
@@ -442,6 +489,7 @@ pub fn run() {
             read_sort_progress,
             write_sort_progress,
             scan_photos,
+            cancel_photo_scan,
             index_photo_contents,
             read_photos,
             folder_names,

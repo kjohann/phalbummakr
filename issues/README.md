@@ -90,7 +90,7 @@ Each issue is a thin vertical slice that leaves the app runnable.
 | 045 | [Quick grid layout tool](045-quick-grid-layout.md) | 010, 011, 029 | done |
 | 046 | [Mosaic starter Layouts](046-mosaic-starter-layouts.md) | 045 | done |
 | 047 | [Folder-specific Reviewed Photos](047-folder-specific-reviewed-photos.md) | 037, 042 | done |
-| 048 | [Protect progress during incomplete scans (bug)](048-incomplete-rescan-safety.md) | 003, 037, 044 | doing |
+| 048 | [Protect progress during incomplete scans (bug)](048-incomplete-rescan-safety.md) | 003, 037, 044 | done |
 | 049 | [Automatic Rescan and manual feedback](049-automatic-rescan.md) | 003, 048 | todo |
 | 050 | [Copy and paste Slots in Album mode](050-copy-paste-slots.md) | 011, 018, 019, 030, 040, 041 | done |
 | 051 | [Resize Slots from corners and sides](051-slot-resize-handles.md) | 006, 009, 011, 013, 014 | done |
@@ -104,7 +104,7 @@ Each issue is a thin vertical slice that leaves the app runnable.
 | 059 | [Local dependency safety](059-dependency-and-github-hardening.md) | - | todo |
 | 060 | [Photo dragging stops working during Sorting (bug)](060-intermittent-photo-drag-failure.md) | 034, 039, 043 | done |
 | 061 | [Start with Copy as the default Photo drag action](061-copy-as-default-photo-drag-action.md) | 043 | done |
-| 062 | [Stable root-first Library loading and live scan feedback](062-root-first-library-scanning.md) | 003, 037, 048 | todo |
+| 062 | [Stable root-first Library loading and live scan feedback](062-root-first-library-scanning.md) | 003, 037, 048 | doing |
 | 063 | [Resize the Folder area vertically](063-resizable-folder-area.md) | 020, 033 | done |
 
 Work order for the layout rework: 016, 017, 018, 019, 020, then 011.

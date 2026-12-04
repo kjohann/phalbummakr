@@ -361,6 +361,17 @@ body {
   font-size: 12px;
 }
 
+.scan-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border: 2px solid #aeb8af;
+  border-top-color: #344c3e;
+  border-radius: 50%;
+  animation: preview-spin 700ms linear infinite;
+}
+
 /* An on/off switch: a small track whose thumb slides right when on. */
 .switch {
   display: inline-flex;

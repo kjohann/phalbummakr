@@ -1,6 +1,6 @@
 # 048 - Protect progress during incomplete scans
 
-Status: doing · Type: bug · Depends on: 003, 037, 044
+Status: done · Type: bug · Depends on: 003, 037, 044
 
 ## What
 
@@ -72,3 +72,16 @@ Repairing Album Placements after outside moves remains in the
   [037](037-reviewed-photos.md) remain separate from this change.
 - No inbox notes were resolved; reporting invalid PNG files as unverifiable
   does not repair those files.
+
+## Code review
+
+Reviewed against `e9c3c8d` using the issue and repository instructions.
+
+### Standards
+
+No material standards findings.
+
+### Spec
+
+Fixed Folder and Comparison button descriptions so their unverified state is
+available to assistive technology. No remaining blocking findings.
