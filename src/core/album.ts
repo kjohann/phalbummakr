@@ -193,6 +193,9 @@ export function adjustPageBoundary(album: Album, dimensions: PageDimensions, cha
         y: slot.y * old.heightMm / heightMm,
         width: slot.width * old.widthMm / widthMm,
         height: slot.height * old.heightMm / heightMm,
+        ...(slot.type === "text" && slot.minTextHeight !== undefined ? {
+          minTextHeight: slot.minTextHeight * (slot.rotation === 90 || slot.rotation === 270 ? old.widthMm / widthMm : old.heightMm / heightMm),
+        } : {}),
       })),
     })),
   };

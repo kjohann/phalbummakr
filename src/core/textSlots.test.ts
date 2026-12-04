@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { createAlbum, deserializeAlbum, duplicatePage, serializeAlbum } from "./album";
-import { addPhotoSlot, addTextSlot, deleteSlot, duplicateSlot, moveSlot, pasteSlot, placePhoto, resizeSlot, setSlotPlaceholder, setSlotText, setTextStyle } from "./slots";
+import { adjustPageBoundary, createAlbum, deserializeAlbum, duplicatePage, pageDimensions, scaleAlbum, serializeAlbum } from "./album";
+import { addPhotoSlot, addTextSlot, deleteSlot, duplicateSlot, moveSlot, pasteSlot, placePhoto, resizeSlot, rotateSlot, setSlotPlaceholder, setSlotText, setTextStyle } from "./slots";
 
 it("adds, edits, moves, resizes, saves and deletes a Text Slot", () => {
   const original = createAlbum({ name: "Test", pageCount: 2 });
@@ -90,10 +90,39 @@ it("keeps vertical direction and original text in duplicated and pasted Text Slo
   if (slot.type !== "text") throw new Error("Expected a Text Slot");
   album = setTextStyle(setSlotText(album, "page-1", slot.id, "A \nB"), "page-1", slot.id,
     { ...slot.style, direction: "vertical" });
+  album = resizeSlot(album, "page-1", slot.id, slot.width, 0.5);
   album = duplicateSlot(album, "page-1", slot.id);
   album = pasteSlot(album, "page-2", album.pages[0].slots[0]);
-  expect(album.pages[0].slots[1]).toMatchObject({ text: "A \nB", style: { direction: "vertical" } });
-  expect(album.pages[1].slots[0]).toMatchObject({ text: "A \nB", style: { direction: "vertical" } });
+  expect(album.pages[0].slots[1]).toMatchObject({ text: "A \nB", minTextHeight: 0.5, style: { direction: "vertical" } });
+  expect(album.pages[1].slots[0]).toMatchObject({ text: "A \nB", minTextHeight: 0.5, style: { direction: "vertical" } });
+});
+
+it.each([0, 90, 180, 270])("resizes only the vertical writing extent at %i degrees and remembers its minimum", (rotation) => {
+  let album = addTextSlot(createAlbum({ name: "Test", pageCount: 2 }), "page-1");
+  const slot = album.pages[0].slots[0];
+  if (slot.type !== "text") throw new Error("Expected a Text Slot");
+  album = setTextStyle(album, "page-1", slot.id, { ...slot.style, direction: "vertical" });
+  for (let turn = 0; turn < rotation; turn += 90) album = rotateSlot(album, "page-1", slot.id, 90);
+  const before = album.pages[0].slots[0];
+  const resized = resizeSlot(album, "page-1", slot.id, before.width + 0.1, before.height + 0.1).pages[0].slots[0];
+  const sideways = rotation === 90 || rotation === 270;
+  expect(resized.width).toBeCloseTo(before.width + (sideways ? 0.1 : 0));
+  expect(resized.height).toBeCloseTo(before.height + (sideways ? 0 : 0.1));
+  expect(resized).toMatchObject({ minTextHeight: sideways ? resized.width : resized.height });
+});
+
+it("preserves the physical vertical minimum through rotation, boundary changes and proportional scaling", () => {
+  let album = addTextSlot(createAlbum({ name: "Test", pageCount: 2 }), "page-1");
+  const slot = album.pages[0].slots[0];
+  if (slot.type !== "text") throw new Error("Expected a Text Slot");
+  album = setTextStyle(album, "page-1", slot.id, { ...slot.style, direction: "vertical" });
+  album = resizeSlot(album, "page-1", slot.id, slot.width, 0.4);
+  album = rotateSlot(album, "page-1", slot.id, 90);
+  album = adjustPageBoundary(album, { widthMm: 330, heightMm: 240 });
+  album = deserializeAlbum(serializeAlbum(scaleAlbum(album, 2)));
+  const saved = album.pages[0].slots[0];
+  if (saved.type !== "text" || saved.minTextHeight === undefined) throw new Error("Expected a vertical height minimum");
+  expect(saved.minTextHeight * pageDimensions(album.pageFormat).widthMm).toBeCloseTo(168);
 });
 
 it("persists fitted Text Slot height beyond the Page and resizes only its width", () => {

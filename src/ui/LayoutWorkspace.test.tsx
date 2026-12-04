@@ -517,6 +517,27 @@ it("edits a Text Slot's placeholder in Layout mode", async () => {
   await waitFor(() => expect(store.json && saved(store).layouts[captionIndex].slots[1]).toMatchObject({ text: "", placeholder: "Where and when?" }));
 });
 
+it("fits a vertical placeholder's column and grows and shrinks to its saved minimum", async () => {
+  const { ports, store } = disk();
+  render(<Harness ports={ports} fontPorts={{ list: async () => ["Arial"] }} />);
+  fireEvent.click((await cards())[captionIndex]);
+  const slot = screen.getByRole("button", { name: "Text Slot 2" });
+  fireEvent.click(slot);
+  fireEvent.doubleClick(slot);
+  const initialWidth = parseFloat(slot.style.width);
+  fireEvent.change(screen.getByLabelText("Text direction"), { target: { value: "vertical" } });
+  expect(parseFloat(slot.style.height)).toBeCloseTo(initialWidth);
+  expect(parseFloat(slot.style.width)).toBeLessThan(20);
+  const editor = screen.getByRole("textbox", { name: "Edit the placeholder of Text Slot 2" });
+  fireEvent.change(editor, { target: { value: "A".repeat(80) } });
+  expect(parseFloat(slot.style.height)).toBeGreaterThan(initialWidth);
+  fireEvent.change(editor, { target: { value: "AB" } });
+  expect(parseFloat(slot.style.height)).toBeCloseTo(initialWidth);
+  await waitFor(() => {
+    expect(saved(store).layouts[captionIndex].slots[1]).toMatchObject({ text: "", placeholder: "AB", minTextHeight: initialWidth / 420 });
+  });
+});
+
 it("keeps a separate undo history for each Layout", async () => {
   const { ports } = disk();
   const onStateChange = vi.fn();

@@ -60,6 +60,8 @@ export interface TextSlot {
   /** Shown greyed out on the canvas while the Slot has no text; never printed. */
   placeholder: string;
   style: TextStyle;
+  /** Minimum vertical writing height, as a fraction of its Page-space axis. */
+  minTextHeight?: number;
   placement?: never;
 }
 
@@ -72,11 +74,11 @@ export interface ResizeEdges {
 }
 
 export function slotResizeEdges(slot: Slot, handle: ResizeHandle): ResizeEdges {
-  const fittedText = slot.type === "text" && slot.style.direction !== "vertical";
-  const sidewaysText = fittedText && (slot.rotation === 90 || slot.rotation === 270);
+  const sideways = slot.rotation === 90 || slot.rotation === 270;
+  const verticalWriting = slot.type === "text" && (slot.style.direction === "vertical") !== sideways;
   return {
-    x: sidewaysText ? 0 : handle.includes("w") ? -1 : handle.includes("e") ? 1 : 0,
-    y: fittedText && !sidewaysText ? 0 : handle.includes("n") ? -1 : handle.includes("s") ? 1 : 0,
+    x: verticalWriting ? 0 : handle.includes("w") ? -1 : handle.includes("e") ? 1 : 0,
+    y: slot.type === "text" && !verticalWriting ? 0 : handle.includes("n") ? -1 : handle.includes("s") ? 1 : 0,
   };
 }
 
@@ -243,6 +245,9 @@ export function rotateSlot(album: Album, pageId: string, slotId: string, turn: 9
       x: slot.x + (slot.width - width) / 2,
       y: slot.y + (slot.height - height) / 2,
       width, height,
+      ...(slot.type === "text" && slot.minTextHeight !== undefined ? {
+        minTextHeight: slot.minTextHeight * (slot.rotation === 90 || slot.rotation === 270 ? widthMm / heightMm : heightMm / widthMm),
+      } : {}),
     };
   });
 }
@@ -279,6 +284,9 @@ export function resizeSlot(album: Album, pageId: string, slotId: string, width: 
       width: nextWidth,
       height: nextHeight,
     };
+    if (resized.type === "text" && resized.style.direction === "vertical" && (edges.x !== 0 || edges.y !== 0)) {
+      return { ...resized, minTextHeight: resized.rotation === 90 || resized.rotation === 270 ? nextWidth : nextHeight };
+    }
     if (slot.type !== "photo" || resized.type !== "photo" || !slot.placement) return resized;
     return { ...resized, placement: refitPlacement(album, slot.placement, slot, resized) };
   });
@@ -509,8 +517,9 @@ export function validateSlots(slots: unknown): asserts slots is Slot[] {
   const ids = new Set<string>();
   for (const slot of slots) {
     if ((!recordWithKeys(slot, ["id", "type", "x", "y", "width", "height", "placement"], ["rotation"])
-      && !recordWithKeys(slot, ["id", "type", "x", "y", "width", "height", "text", "style"], ["rotation", "placeholder"]))
+      && !recordWithKeys(slot, ["id", "type", "x", "y", "width", "height", "text", "style"], ["rotation", "placeholder", "minTextHeight"]))
       || ("placeholder" in slot && typeof slot.placeholder !== "string")
+      || ("minTextHeight" in slot && (!finite(slot.minTextHeight) || slot.minTextHeight <= 0))
       || typeof slot.id !== "string" || !slot.id || ids.has(slot.id)
       || !finite(slot.x) || !finite(slot.y) || !finite(slot.width) || !finite(slot.height)
       || ("rotation" in slot && slot.rotation !== 0 && slot.rotation !== 90 && slot.rotation !== 180 && slot.rotation !== 270)

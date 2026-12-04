@@ -216,8 +216,9 @@ and use either writing-width side handle or a corner handle to change its
 writing width (top/bottom sides for a sideways Slot). The opposite edge along
 the writing-width axis stays fixed. Corner handles also change only writing
 width; horizontal text height automatically fits the content, growing and
-shrinking as text, font or width changes. Vertical Text Slots can be resized
-in both directions.
+shrinking as text, font or width changes. Vertical Text Slots instead resize
+their writing height (left/right sides for a sideways Slot); their width
+automatically fits the column.
 **Delete Slot** removes it.
 
 When moving or resizing either kind of Slot, nearby Page edges, Safe Zone edges,
@@ -261,10 +262,12 @@ buttons. In a narrow window, the formatting and alignment buttons fold into a
 **Format** menu and an alignment list.
 **Text direction** chooses horizontal text or one upright vertical column.
 Vertical text gives every character, space and line break one position; alignment
-places the column across the Slot. Switching to vertical initially fits the text
-with room for at least five positions. Afterward its height stays fixed until
-resized, and overflow is flagged. Underline is hidden in vertical mode but
-returns when switched back to horizontal. When editing overflowing text, the
+places the column across the Slot. Switching direction exchanges horizontal
+writing width and vertical writing height, fitting the other dimension to the
+text's thickness without changing Slot rotation. Vertical text grows downward
+as needed and shrinks after deletion, but never below its initial or manually
+resized writing height. That minimum is saved with the Slot. Underline is hidden
+in vertical mode but returns when switched back to horizontal. When editing overflowing text, the
 caret stays at the bottom edge without scrolling the text. Slot rotation remains
 independent.
 Ctrl+B, Ctrl+I and Ctrl+U (Command on macOS) toggle formatting for the whole box,
@@ -272,8 +275,8 @@ including while editing. Text is never automatically reduced in size.
 
 Text can grow beyond the Page; a warning appears when it does. A character wider
 than the box also shows a warning. Text, style and Slot size autosave with
-the Page, and duplicating a Page creates an independent copy. Horizontal Text
-Slots are fitted to their content when an Album opens; old Albums default underline
+the Page, and duplicating a Page creates an independent copy. Text Slots are
+fitted to their content when an Album opens; old Albums default underline
 to off. A Layout can later reuse the Slot's style without copying its Page text.
 If font discovery fails, the existing font remains selected and **Retry fonts**
 is available.

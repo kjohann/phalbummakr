@@ -1124,21 +1124,22 @@ it("keeps growing beyond the Page with a warning and clears it after text shrink
   expect(screen.queryByText("Text extends beyond Page")).toBeNull();
 });
 
-it("fits vertical text once, flags later overflow, and undoes direction without changing the text", async () => {
+it.each([0, 90, 180, 270])("swaps the writing extent and fits a narrow vertical column at %i degrees", async (rotation) => {
   const { ports, files } = disk();
   render(<AlbumWorkspace root={"D:\\Photos"} ports={ports} fontPorts={{ list: async () => ["Arial"] }} />);
   fireEvent.click(await screen.findByRole("button", { name: "Open Album Existing" }));
   fireEvent.click(await screen.findByRole("button", { name: "Add Text Slot" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Edit Page 1 Text Slot 1" }), { target: { value: "A\nB" } });
+  for (let turn = 0; turn < rotation; turn += 90) fireEvent.click(screen.getByRole("button", { name: "Rotate Slot clockwise" }));
+  const horizontal = screen.getByRole("button", { name: "Page 1 Text Slot 1" });
+  const sideways = rotation === 90 || rotation === 270;
+  const horizontalWidth = parseFloat(sideways ? horizontal.style.height : horizontal.style.width);
   fireEvent.change(screen.getByLabelText("Text direction"), { target: { value: "vertical" } });
   const slot = screen.getByRole("button", { name: "Page 1 Text Slot 1" });
-  expect(parseFloat(slot.style.height)).toBeCloseTo(5 * 18 * 1.2 / (72 / 25.4) * 2);
+  expect(parseFloat(sideways ? slot.style.width : slot.style.height)).toBeCloseTo(horizontalWidth);
+  expect(parseFloat(sideways ? slot.style.height : slot.style.width)).toBeLessThan(20);
   const editor = screen.getByRole("textbox", { name: "Edit Page 1 Text Slot 1" });
   expect((editor as HTMLTextAreaElement).value).toBe("A\nB");
-  fireEvent.change(editor, { target: { value: "A\nBCDEFG" } });
-  expect(screen.getByText("Text overflows Slot")).toBeTruthy();
-  expect(parseFloat(slot.style.height)).toBeCloseTo(5 * 18 * 1.2 / (72 / 25.4) * 2);
-  fireEvent.click(screen.getByRole("button", { name: "Bar undo" }));
   fireEvent.click(screen.getByRole("button", { name: "Bar undo" }));
   await waitFor(() => {
     const saved = deserializeAlbum(files.get("Existing")!).pages[0].slots[0];
@@ -1148,7 +1149,41 @@ it("fits vertical text once, flags later overflow, and undoes direction without 
   await waitFor(() => {
     const saved = deserializeAlbum(files.get("Existing")!).pages[0].slots[0];
     expect(saved).toMatchObject({ text: "A\nB", style: { direction: "vertical" } });
+    expect(saved.rotation ?? 0).toBe(rotation);
   });
+});
+
+it("grows vertical text downward and shrinks to its initial height after reopening", async () => {
+  const { ports, files } = disk();
+  render(<AlbumWorkspace root={"D:\\Photos"} ports={ports} fontPorts={{ list: async () => ["Arial"] }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Album Existing" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add Text Slot" }));
+  fireEvent.change(screen.getByLabelText("Text direction"), { target: { value: "vertical" } });
+  const slot = screen.getByRole("button", { name: "Page 1 Text Slot 1" });
+  const initialHeight = parseFloat(slot.style.height);
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit Page 1 Text Slot 1" }), { target: { value: "A".repeat(32) } });
+  expect(parseFloat(slot.style.height)).toBeCloseTo(32 * 18 * 1.2 / (72 / 25.4) * 2);
+  expect(screen.queryByText("Text overflows Slot")).toBeNull();
+  expect(screen.getByText("Text extends beyond Page")).toBeTruthy();
+  await waitFor(() => {
+    expect(deserializeAlbum(files.get("Existing")!).pages[0].slots[0]).toMatchObject({ text: "A".repeat(32) });
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Open Album Existing" }));
+  const reopened = await screen.findByRole("button", { name: "Page 1 Text Slot 1" });
+  fireEvent.doubleClick(reopened);
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit Page 1 Text Slot 1" }), { target: { value: "AB" } });
+  expect(parseFloat(reopened.style.height)).toBeCloseTo(initialHeight);
+  expect(screen.queryByText("Text extends beyond Page")).toBeNull();
+  fireEvent.mouseDown(screen.getByRole("button", { name: "Resize Page 1 Text Slot 1" }), { button: 0, clientX: 100, clientY: 100, ctrlKey: true });
+  fireEvent.mouseMove(window, { clientX: 100, clientY: 142, ctrlKey: true });
+  fireEvent.mouseUp(window, { clientX: 100, clientY: 142, ctrlKey: true });
+  const resizedHeight = parseFloat(reopened.style.height);
+  expect(resizedHeight).toBeCloseTo(initialHeight + 42);
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit Page 1 Text Slot 1" }), { target: { value: "A".repeat(32) } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit Page 1 Text Slot 1" }), { target: { value: "AB" } });
+  expect(parseFloat(reopened.style.height)).toBeCloseTo(resizedHeight);
+  fireEvent.change(screen.getByLabelText("Text direction"), { target: { value: "horizontal" } });
+  expect(parseFloat(reopened.style.width)).toBeCloseTo(resizedHeight);
 });
 
 it("reflows text when its width or point size changes and retains that layout after reopening", async () => {
@@ -3389,7 +3424,7 @@ it("applies a Layout from its menu in the Side pane to a Page of the current Spr
   expect(deserializeAlbum(files.get("Existing")!).pages[2].slots).toEqual([]);
 });
 
-it("preserves a vertical Layout's Slot height when replacing a horizontal Slot with the same id", async () => {
+it("uses a vertical Layout's own minimum height when replacing a horizontal Slot with the same id", async () => {
   const { ports, files } = disk();
   let album = addTextSlot(createAlbum({ name: "Existing" }), "page-1");
   album = setSlotText(album, "page-1", "slot-1", "A long caption that exceeds the Layout height");
@@ -3406,9 +3441,13 @@ it("preserves a vertical Layout's Slot height when replacing a horizontal Slot w
   fireEvent.click(within(screen.getByRole("menu", { name: "Apply Layout" })).getByRole("menuitem", { name: "Apply to right Page" }));
   await waitFor(() => {
     const saved = deserializeAlbum(files.get("Existing")!).pages[0].slots[0];
-    expect(saved).toMatchObject({ height: 0.05, text: "A long caption that exceeds the Layout height", style: { direction: "vertical" } });
+    expect(saved).toMatchObject({ minTextHeight: 0.05, text: "A long caption that exceeds the Layout height", style: { direction: "vertical" } });
+    expect(saved.height).toBeGreaterThan(0.05);
   });
-  expect(screen.getByText("Text overflows Slot")).toBeTruthy();
+  const slot = screen.getByRole("button", { name: "Page 1 Text Slot 1" });
+  fireEvent.doubleClick(slot);
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit Page 1 Text Slot 1" }), { target: { value: "A" } });
+  expect(parseFloat(slot.style.height)).toBeCloseTo(0.05 * 420);
 });
 
 const canvasPage = (number: number) =>

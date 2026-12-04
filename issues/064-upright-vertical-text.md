@@ -40,12 +40,16 @@ The design was confirmed with the user.
 - [ ] In-place editing displays vertical text too, with working caret
   placement, selection, typing, deletion and paste. Editing and non-editing
   views agree on character positions and whitespace.
-- [x] Flag text that does not fit the Slot, including text exceeding its
-  height, rather than automatically continuing into another column or
-  shrinking the font.
-- [x] On switching to vertical, enlarge the Slot's height to fit its existing text,
-  with a minimum height of five character positions. Thereafter its height is
-  user-resizable and does not grow automatically as text changes.
+- [x] Switching direction swaps the writing extent (horizontal width and
+  vertical height), while fitting the other dimension to the text's thickness.
+  Keep the original text and Slot rotation unchanged.
+- [x] Vertical Slots fit their width to the column and grow downward as text
+  reaches the bottom. Deleting text shrinks the height again, but not below
+  its initial or manually resized height. Preserve that minimum through
+  saving/reopening, Layouts, copying and undo/redo.
+- [x] Vertical resizing adjusts the writing height; the width remains fitted.
+  Keep one column and the selected font size, and warn when growing text
+  extends beyond the Page.
 - [x] During overflow editing, keep the canvas clipped and pin the caret at
   the Slot's bottom edge instead of scrolling the text.
 - [ ] Slot rotation still rotates the entire Slot and its content. Upright
@@ -125,10 +129,30 @@ The design was confirmed with the user.
   performance and other earlier follow-ups remain outside this issue.
 - The inbox has no notes resolved by this change.
 
+## Revised sizing verification
+
+- Direction changes exchange the physical writing extent at 0, 90, 180 and
+  270 degrees without changing text or rotation; the column width fits the font.
+- Vertical text grows past the Page with a warning and shrinks after deletion
+  to its persisted initial or manually resized height. Album reopening, Layout
+  save/apply, Slot duplication/paste and direction undo/redo retain this behavior.
+- Rotation and Page boundary adjustment preserve the physical minimum;
+  proportional scaling scales it with the text.
+- Layout placeholder editing also grows and shrinks to its saved minimum
+  without storing placeholder text as Page content.
+- This replaces the earlier initial five-character minimum and fixed,
+  independently resizable vertical box.
+- Validation: 617 tests pass; production build/typecheck and lint pass. The
+  existing large-bundle warning remains. The native checks listed above are
+  still open; revised sizing was verified through workspace regression tests.
+
 ## Code review
 
 - Standards: no significant findings.
 - Spec: fixed Layout application accidentally enlarging a vertical Slot with
   the same ID as an earlier horizontal Slot, and pinned the overflow caret as
-  agreed. The initial fit deliberately changes height only: a Slot too narrow
-  for its column is flagged instead. Native checks above remain open.
+  agreed. The subsequent native-check feedback replaces the initial height-only,
+  fixed-box sizing. Native checks above remain open.
+- Revised sizing: reviewed the uncommitted follow-up against the updated
+  criteria and existing Slot geometry, resizing and persistence paths; no
+  additional blocking findings.

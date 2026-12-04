@@ -252,10 +252,10 @@ export default function AlbumView({ album: savedAlbum, onChange, history, disabl
     onChange((current) => setPlacementCrop(current, pending.pageId, pending.slotId, pending.crop));
   }
 
-  function changeAlbum(update: (album: Album) => Album, group?: string, verticalChange?: { pageId: string; slotId: string }) {
+  function changeAlbum(update: (album: Album) => Album, group?: string, directionChange?: { pageId: string; slotId: string }) {
     if (!group?.startsWith("nudge:")) nudging.finish();
     commitCropPreview();
-    onChange((current) => fitTextSlots(update(current), current, false, verticalChange), group);
+    onChange((current) => fitTextSlots(update(current), current, false, directionChange), group);
   }
 
   function checkDuplicate(path: string) {
@@ -838,7 +838,7 @@ export default function AlbumView({ album: savedAlbum, onChange, history, disabl
     // The colour picker reports every colour it passes; they form one step until the colour is chosen.
     const group = Object.keys(style).join() === "color" ? `colour:${selectedPage.id}:${selectedSlot.id}` : undefined;
     changeAlbum((current) => setTextStyle(current, selectedPage.id, selectedSlot.id, { ...selectedSlot.style, ...style }), group,
-      style.direction === "vertical" ? { pageId: selectedPage.id, slotId: selectedSlot.id } : undefined);
+      style.direction !== undefined ? { pageId: selectedPage.id, slotId: selectedSlot.id } : undefined);
   }
 
   function toggleTextShortcut(event: ReactKeyboardEvent, pageId: string, slot: Slot): boolean {

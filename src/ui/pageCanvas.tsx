@@ -161,19 +161,19 @@ const resizeHandles: { handle: ResizeHandle; label: string; left: string; top: s
 export function SlotResizeHandles({ slot, name, onMouseDown }: {
   slot: Slot; name: string; onMouseDown: (event: ReactMouseEvent, handle: ResizeHandle) => void;
 }) {
-  const fittedText = slot.type === "text" && slot.style.direction !== "vertical";
-  const sidewaysText = fittedText && (slot.rotation === 90 || slot.rotation === 270);
-  const primary = !fittedText ? "se" : sidewaysText ? "s" : "e";
+  const fittedText = slot.type === "text";
+  const verticalWriting = fittedText && slotResizeEdges(slot, "se").x === 0;
+  const primary = !fittedText ? "se" : verticalWriting ? "s" : "e";
   return resizeHandles.map(({ handle, label, left, top, cursor }) => {
     const edges = slotResizeEdges(slot, handle);
     if (edges.x === 0 && edges.y === 0) return null;
     const corner = handle.length === 2;
     return (
       <span key={handle}
-        className={`slot-resize-handle${corner ? " slot-resize-handle--corner" : ""}${fittedText ? sidewaysText ? " slot-resize-handle--text-sideways" : " slot-resize-handle--text" : ""}`}
+        className={`slot-resize-handle${corner ? " slot-resize-handle--corner" : ""}${fittedText ? verticalWriting ? " slot-resize-handle--text-sideways" : " slot-resize-handle--text" : ""}`}
         role="button" aria-label={handle === primary ? `Resize ${name}` : `Resize ${name} from ${label}`}
         title={`Resize ${name} from ${label}`}
-        style={{ left, top, cursor: fittedText ? sidewaysText ? "ns-resize" : "ew-resize" : cursor }}
+        style={{ left, top, cursor: fittedText ? verticalWriting ? "ns-resize" : "ew-resize" : cursor }}
         onMouseDown={(event) => onMouseDown(event, handle)} />
     );
   });

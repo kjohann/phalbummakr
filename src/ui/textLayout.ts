@@ -1,5 +1,5 @@
 import { Text } from "konva/lib/shapes/Text";
-import { pageDimensions, POINTS_PER_MM, TEXT_LINE_HEIGHT, type Album, type PageFormat, type TextSlot, type TextStyle } from "../core";
+import { pageDimensions, slotContentSizeMm, POINTS_PER_MM, TEXT_LINE_HEIGHT, type Album, type PageFormat, type TextSlot, type TextStyle } from "../core";
 
 export function textFontStyle(style: TextStyle): string {
   return `${style.italic ? "italic " : ""}${style.bold ? "bold" : "normal"}`;
@@ -43,7 +43,7 @@ export function measureTextSlot(slot: TextSlot, format: PageFormat, measurePlace
 }
 
 export function fitTextSlots(album: Album, previous?: Album, measurePlaceholders = false,
-  verticalChange?: { pageId: string; slotId: string }): Album {
+  directionChange?: { pageId: string; slotId: string }): Album {
   const previousPages = new Map(previous?.pages.map((page) => [page.id, page]));
   let changed = false;
   const pages = album.pages.map((page) => {
@@ -51,23 +51,33 @@ export function fitTextSlots(album: Album, previous?: Album, measurePlaceholders
     if (oldPage === page) return page;
     const oldSlots = new Map(oldPage?.slots.map((slot) => [slot.id, slot]));
     let pageChanged = false;
-    const slots = page.slots.map((slot) => {
+    const slots = page.slots.map((original) => {
+      let slot = original;
       if (slot.type !== "text") return slot;
       const old = oldSlots.get(slot.id);
       const sideways = slot.rotation === 90 || slot.rotation === 270;
       const { widthMm, heightMm } = pageDimensions(album.pageFormat);
+      const switching = directionChange?.pageId === page.id && directionChange.slotId === slot.id
+        && old?.type === "text" && (old.style.direction ?? "horizontal") !== (slot.style.direction ?? "horizontal");
+      if (switching) {
+        const content = slotContentSizeMm(album.pageFormat, old);
+        slot = fitTextRectangle(slot, album.pageFormat, content.heightMm, content.widthMm);
+        if (slot.style.direction === "vertical") slot.minTextHeight = content.widthMm / (sideways ? widthMm : heightMm);
+        else delete slot.minTextHeight;
+        pageChanged = true;
+      }
       if (slot.style.direction === "vertical") {
-        if (verticalChange?.pageId !== page.id || verticalChange.slotId !== slot.id
-          || old?.type !== "text" || old.style.direction === "vertical") return slot;
         const shown = slot.text || (measurePlaceholders ? slot.placeholder : "");
         const dimensionMm = sideways ? widthMm : heightMm;
-        const fitted = Math.max(5, textGraphemes(shown).length) * slot.style.fontSize * TEXT_LINE_HEIGHT / POINTS_PER_MM / dimensionMm;
-        const height = Math.max(sideways ? slot.width : slot.height, fitted);
-        if (height === (sideways ? slot.width : slot.height)) return slot;
-        changed = true;
+        const minTextHeight = slot.minTextHeight ?? (sideways ? slot.width : slot.height);
+        const fitted = Math.max(1, textGraphemes(shown).length) * slot.style.fontSize * TEXT_LINE_HEIGHT / POINTS_PER_MM / dimensionMm;
+        const height = Math.max(minTextHeight, fitted);
+        const layout = measureTextSlot(slot, album.pageFormat, measurePlaceholders);
+        const resized = fitTextRectangle(slot, album.pageFormat, layout.columnWidth / POINTS_PER_MM, height * dimensionMm);
+        if (original.type === "text" && original.minTextHeight === minTextHeight
+          && (["x", "y", "width", "height"] as const).every((key) => Math.abs(resized[key] - original[key]) < 1e-9)) return original;
         pageChanged = true;
-        if (sideways) return { ...slot, width: height, x: slot.rotation === 90 ? slot.x + slot.width - height : slot.x };
-        return { ...slot, height, y: slot.rotation === 180 ? slot.y + slot.height - height : slot.y };
+        return { ...resized, minTextHeight };
       }
       const width = sideways ? slot.height * heightMm : slot.width * widthMm;
       const oldWidth = old?.type === "text"
@@ -86,4 +96,16 @@ export function fitTextSlots(album: Album, previous?: Album, measurePlaceholders
     return { ...page, slots };
   });
   return changed ? { ...album, pages } : album;
+}
+
+function fitTextRectangle(slot: TextSlot, format: PageFormat, widthMm: number, heightMm: number): TextSlot {
+  const page = pageDimensions(format);
+  const sideways = slot.rotation === 90 || slot.rotation === 270;
+  const width = (sideways ? heightMm : widthMm) / page.widthMm;
+  const height = (sideways ? widthMm : heightMm) / page.heightMm;
+  return {
+    ...slot, width, height,
+    x: slot.rotation === 90 || slot.rotation === 180 ? slot.x + slot.width - width : slot.x,
+    y: slot.rotation === 180 || slot.rotation === 270 ? slot.y + slot.height - height : slot.y,
+  };
 }
