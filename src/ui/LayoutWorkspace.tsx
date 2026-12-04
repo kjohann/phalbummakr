@@ -175,7 +175,7 @@ export default function LayoutWorkspace({ format, layouts, fontPorts = tauriFont
   }
 
   /** Applies a change to the selected Layout as one undo step; consecutive changes in the same `group` share a step. */
-  function changeLayout(update: (album: Album) => Album, group?: string) {
+  function changeLayout(update: (album: Album) => Album, group?: string, verticalChange?: { pageId: string; slotId: string }) {
     if (!group?.startsWith("nudge:")) nudging.finish();
     const id = selectedId;
     if (!id) return;
@@ -189,7 +189,7 @@ export default function LayoutWorkspace({ format, layouts, fontPorts = tauriFont
       const after = update(before);
       if (after === before) return current;
       changed = true;
-      return setLayoutSlots(current, id, fitTextSlots(after, before, true).pages[0].slots, pageAspectRatio(format));
+      return setLayoutSlots(current, id, fitTextSlots(after, before, true, verticalChange).pages[0].slots, pageAspectRatio(format));
     });
     if (applied && previous && changed) setHistory(id, recordChange(histories.current.get(id) ?? emptyHistory(), previous, group));
   }
@@ -268,7 +268,7 @@ export default function LayoutWorkspace({ format, layouts, fontPorts = tauriFont
       const slot = current.pages[0].slots.find((item) => item.id === slotId);
       if (slot?.type !== "text") throw new Error("Text Slot not found in Layout.");
       return setTextStyle(current, LAYOUT_PAGE, slotId, { ...slot.style, ...style });
-    }, group);
+    }, group, style.direction === "vertical" ? { pageId: LAYOUT_PAGE, slotId } : undefined);
   }
 
   function toggleTextShortcut(event: ReactKeyboardEvent, slot: Slot): boolean {

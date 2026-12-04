@@ -34,9 +34,8 @@ export default function VerticalTextEditor({ slot, value, label, format, scale, 
   const columnX = slot.style.align === "left" ? 0 : slot.style.align === "center"
     ? (width - columnWidth) / 2 : width - columnWidth;
 
-  function updateSelection() {
-    const input = textarea.current;
-    if (input) setSelection({ start: input.selectionStart, end: input.selectionEnd, focused: document.activeElement === input });
+  function updateSelection(input = textarea.current, focused = input === document.activeElement) {
+    if (input) setSelection({ start: input.selectionStart, end: input.selectionEnd, focused });
   }
 
   function select(anchor: number, focus: number) {
@@ -85,17 +84,17 @@ export default function VerticalTextEditor({ slot, value, label, format, scale, 
     {selection.focused && selectedFrom !== selectedTo && <div className="vertical-text-selection"
       style={{ left: columnX, top: selectedFrom * step, width: columnWidth, height: (selectedTo - selectedFrom) * step }} />}
     {selection.focused && selectedFrom === selectedTo && <div className="vertical-text-caret"
-      style={{ left: columnX, top: selectedFrom * step, width: columnWidth }} />}
+      style={{ left: columnX, top: Math.min(selectedFrom * step, Math.max(0, height - 1)), width: columnWidth }} />}
     <textarea className="slot-text-editor vertical-text-input" aria-label={label} autoFocus disabled={disabled} value={value}
       ref={(node) => {
         textarea.current = node;
         if (typeof editorRef === "function") editorRef(node);
         else if (editorRef) editorRef.current = node;
       }}
-      onFocus={(event) => { updateSelection(); onFocus(event); }}
-      onBlur={(event) => { updateSelection(); onBlur(event); }}
-      onSelect={updateSelection}
-      onChange={(event) => { onChange(event.target.value); updateSelection(); }}
+      onFocus={(event) => { updateSelection(event.currentTarget, true); onFocus(event); }}
+      onBlur={(event) => { updateSelection(event.currentTarget, false); onBlur(event); }}
+      onSelect={() => updateSelection()}
+      onChange={(event) => { onChange(event.target.value); updateSelection(event.currentTarget); }}
       onKeyDown={(event) => {
         if (!event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
           event.preventDefault();

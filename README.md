@@ -264,7 +264,9 @@ Vertical text gives every character, space and line break one position; alignmen
 places the column across the Slot. Switching to vertical initially fits the text
 with room for at least five positions. Afterward its height stays fixed until
 resized, and overflow is flagged. Underline is hidden in vertical mode but
-returns when switched back to horizontal. Slot rotation remains independent.
+returns when switched back to horizontal. When editing overflowing text, the
+caret stays at the bottom edge without scrolling the text. Slot rotation remains
+independent.
 Ctrl+B, Ctrl+I and Ctrl+U (Command on macOS) toggle formatting for the whole box,
 including while editing. Text is never automatically reduced in size.
 

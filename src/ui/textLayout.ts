@@ -42,7 +42,8 @@ export function measureTextSlot(slot: TextSlot, format: PageFormat, measurePlace
   }
 }
 
-export function fitTextSlots(album: Album, previous?: Album, measurePlaceholders = false): Album {
+export function fitTextSlots(album: Album, previous?: Album, measurePlaceholders = false,
+  verticalChange?: { pageId: string; slotId: string }): Album {
   const previousPages = new Map(previous?.pages.map((page) => [page.id, page]));
   let changed = false;
   const pages = album.pages.map((page) => {
@@ -56,7 +57,8 @@ export function fitTextSlots(album: Album, previous?: Album, measurePlaceholders
       const sideways = slot.rotation === 90 || slot.rotation === 270;
       const { widthMm, heightMm } = pageDimensions(album.pageFormat);
       if (slot.style.direction === "vertical") {
-        if (old?.type !== "text" || old.style.direction === "vertical") return slot;
+        if (verticalChange?.pageId !== page.id || verticalChange.slotId !== slot.id
+          || old?.type !== "text" || old.style.direction === "vertical") return slot;
         const shown = slot.text || (measurePlaceholders ? slot.placeholder : "");
         const dimensionMm = sideways ? widthMm : heightMm;
         const fitted = Math.max(5, textGraphemes(shown).length) * slot.style.fontSize * TEXT_LINE_HEIGHT / POINTS_PER_MM / dimensionMm;

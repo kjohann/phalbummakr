@@ -51,3 +51,18 @@ it("selects visible positions across spaces and line breaks with the pointer", (
   fireEvent.mouseUp(window);
   expect(editor.value.slice(editor.selectionStart, editor.selectionEnd)).toBe(" \nB");
 });
+
+it("keeps the caret visible at the Slot's bottom when text overflows", () => {
+  const album = addTextSlot(createAlbum({ name: "Test" }), "page-1");
+  const original = album.pages[0].slots[0];
+  if (original.type !== "text") throw new Error("Expected a Text Slot");
+  const slot = { ...original, text: "ABC", style: { ...original.style, fontSize: 20, direction: "vertical" as const } };
+  const { container } = render(<VerticalTextEditor slot={slot} value={slot.text} label="Edit Text Slot" format={album.pageFormat}
+    scale={POINTS_PER_MM} width={100} height={48} disabled={false}
+    onChange={() => {}} onFocus={() => {}} onBlur={() => {}} onKeyDown={() => {}} />);
+  const editor = screen.getByLabelText("Edit Text Slot") as HTMLTextAreaElement;
+  expect(container.querySelector(".vertical-text-caret")).not.toBeNull();
+  editor.setSelectionRange(3, 3);
+  fireEvent.focus(editor);
+  expect(container.querySelector<HTMLElement>(".vertical-text-caret")?.style.top).toBe("47px");
+});

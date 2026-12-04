@@ -3389,6 +3389,28 @@ it("applies a Layout from its menu in the Side pane to a Page of the current Spr
   expect(deserializeAlbum(files.get("Existing")!).pages[2].slots).toEqual([]);
 });
 
+it("preserves a vertical Layout's Slot height when replacing a horizontal Slot with the same id", async () => {
+  const { ports, files } = disk();
+  let album = addTextSlot(createAlbum({ name: "Existing" }), "page-1");
+  album = setSlotText(album, "page-1", "slot-1", "A long caption that exceeds the Layout height");
+  const oldSlot = album.pages[0].slots[0];
+  if (oldSlot.type !== "text") throw new Error("Expected a Text Slot");
+  const layout: Layout = {
+    id: "vertical", aspectRatio: 297 / 210,
+    slots: [{ ...oldSlot, text: "", height: 0.05, style: { ...oldSlot.style, direction: "vertical" } }],
+  };
+  render(<WithLayouts root="D:\\Photos" ports={ports} photoPorts={previews()} layoutPorts={layoutDisk([layout]).ports}
+    document={{ path: "Existing", album }} />);
+  const [card] = await waitFor(() => layoutCards().getAllByRole("button"));
+  fireEvent.contextMenu(card);
+  fireEvent.click(within(screen.getByRole("menu", { name: "Apply Layout" })).getByRole("menuitem", { name: "Apply to right Page" }));
+  await waitFor(() => {
+    const saved = deserializeAlbum(files.get("Existing")!).pages[0].slots[0];
+    expect(saved).toMatchObject({ height: 0.05, text: "A long caption that exceeds the Layout height", style: { direction: "vertical" } });
+  });
+  expect(screen.getByText("Text overflows Slot")).toBeTruthy();
+});
+
 const canvasPage = (number: number) =>
   within(screen.getByRole("group", { name: "Spread editor" })).getByRole("button", { name: `Select Page ${number}` });
 

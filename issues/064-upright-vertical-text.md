@@ -43,9 +43,11 @@ The design was confirmed with the user.
 - [x] Flag text that does not fit the Slot, including text exceeding its
   height, rather than automatically continuing into another column or
   shrinking the font.
-- [x] On switching to vertical, enlarge the Slot to fit its existing text,
+- [x] On switching to vertical, enlarge the Slot's height to fit its existing text,
   with a minimum height of five character positions. Thereafter its height is
   user-resizable and does not grow automatically as text changes.
+- [x] During overflow editing, keep the canvas clipped and pin the caret at
+  the Slot's bottom edge instead of scrolling the text.
 - [ ] Slot rotation still rotates the entire Slot and its content. Upright
   characters are defined relative to the unrotated Slot, not the Page.
 - [x] Save and reopen Text direction with the Album. Preserve it when
@@ -122,3 +124,11 @@ The design was confirmed with the user.
 - 010 and 012: broad workspace refactoring, colour management, export
   performance and other earlier follow-ups remain outside this issue.
 - The inbox has no notes resolved by this change.
+
+## Code review
+
+- Standards: no significant findings.
+- Spec: fixed Layout application accidentally enlarging a vertical Slot with
+  the same ID as an earlier horizontal Slot, and pinned the overflow caret as
+  agreed. The initial fit deliberately changes height only: a Slot too narrow
+  for its column is flagged instead. Native checks above remain open.
